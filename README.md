@@ -37,7 +37,7 @@ routor
 
 The full-screen interface is organized into **Overview**, **Contacts**, and **Calls**. Add people and create invites under Contacts; wait for a call or join one under Calls. Use the arrow keys and Enter, or the number keys on the home screen. Press **Q** to quit. The Bettor node keeps running in the background.
 
-Both people run `routor id` and exchange the full contact IDs over a trusted channel. A contact ID is different from a libp2p peer ID. Save the other person's contact ID under Contacts. The caller selects that contact and presses **R**; the receiver opens Calls → Scan for incoming calls and presses Enter to accept.
+Both people run `routor id` and exchange the full contact IDs over a trusted channel. A contact ID is different from a libp2p peer ID. Save the other person's contact ID under Contacts. Select a contact and press **H** to read saved messages without placing a call; use the arrow keys to scroll. The caller selects that contact and presses **R**; the receiver opens Calls → Scan for incoming calls and presses Enter to accept.
 
 To try Routor with five local Docker nodes, including separate Alice and Bob Bettor endpoints, follow the [local demo](examples/local-demo/README.md). Start and stop it with `./examples/local-demo/demo.sh up` and `./examples/local-demo/demo.sh down`.
 

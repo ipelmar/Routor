@@ -26,6 +26,7 @@ const (
 	pageWatch
 	pageForm
 	pageChat
+	pageHistory
 )
 
 type dashboardForm uint8
@@ -74,6 +75,8 @@ type dashboardModel struct {
 	chatPeer        string
 	chatState       string
 	chatLines       []string
+	sendBusy        bool
+	historyOffset   int
 }
 
 type dashboardStatusMsg struct {
@@ -225,6 +228,8 @@ func (model dashboardModel) beginSession(action, value string) (dashboardModel, 
 	model.chatState = "Building Relaytor circuit"
 	model.chatPeer = ""
 	model.chatLines = nil
+	model.input.Reset()
+	model.input.Focus()
 	model.sessionProgress = make(chan string, 8)
 	return model, tea.Batch(
 		model.startSession(sessionContext, action, value, model.sessionProgress),
@@ -265,6 +270,20 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	switch message := message.(type) {
 	case tea.WindowSizeMsg:
 		model.width, model.height = message.Width, message.Height
+		return model, nil
+	case dashboardSendResult:
+		if message.session != model.client {
+			return model, nil
+		}
+		model.sendBusy = false
+		if message.err != nil {
+			model.notice = "Message send failed: " + message.err.Error()
+		} else {
+			model.chatLines = appendBounded(model.chatLines, "YOU   "+message.text)
+			if message.historyError != nil {
+				model.notice = "Couldn't save message: " + message.historyError.Error()
+			}
+		}
 		return model, nil
 	case dashboardStatusMsg:
 		model.statusBusy = false
@@ -318,7 +337,6 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				model.chatLines = appendBounded(model.chatLines, prefix+terminalText(entry.Text))
 			}
 		}
-		model.input.Reset()
 		focusCommand := model.input.Focus()
 		model.chatScanner = bufio.NewScanner(message.session)
 		model.chatScanner.Buffer(make([]byte, 4096), 64<<10)
@@ -397,6 +415,9 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return model, nil
 	case tea.KeyMsg:
+		if model.page == pageHistory {
+			return model.updateHistory(message)
+		}
 		if model.page == pageChat {
 			return model.updateChat(message)
 		}
@@ -407,6 +428,11 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			return model.updateWatch(message)
 		}
 		return model.updateNavigation(message)
+	}
+	if model.page == pageChat || model.page == pageForm {
+		var command tea.Cmd
+		model.input, command = model.input.Update(message)
+		return model, command
 	}
 	return model, nil
 }
@@ -440,6 +466,10 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 		}
 		model.statusBusy = true
 		return model, model.refreshStatus()
+	case "h":
+		if model.page == pageContacts && len(model.contacts) > 0 {
+			return model.openHistory(model.contacts[model.selected].ID)
+		}
 	case "a":
 		if model.page == pageContacts {
 			model.contactName = ""
@@ -627,7 +657,15 @@ func (model dashboardModel) updateChat(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		model.notice = "Chat closed."
 		return model, nil
 	case "enter":
+		if model.sendBusy {
+			model.notice = "Previous message is still sending."
+			return model, nil
+		}
 		message := strings.TrimSpace(model.input.Value())
+		if model.client == nil && message != "/quit" {
+			model.notice = "Connecting; your draft is kept."
+			return model, nil
+		}
 		model.input.SetValue("")
 		if message == "/quit" {
 			model.closeChat()
@@ -642,15 +680,16 @@ func (model dashboardModel) updateChat(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 			model.notice = "Message must be plain text up to 4096 bytes."
 			return model, nil
 		}
-		if _, err := model.client.Write([]byte(message + "\n")); err != nil {
-			model.notice = "Message send failed: " + err.Error()
-			return model, nil
+		model.sendBusy = true
+		session, store, peer := model.client, model.historyStore, model.chatPeer
+		return model, func() tea.Msg {
+			_, err := session.Write([]byte(message + "\n"))
+			var historyError error
+			if err == nil {
+				historyError = store.Append(peer, "you", message)
+			}
+			return dashboardSendResult{session, message, err, historyError}
 		}
-		if err := model.historyStore.Append(model.chatPeer, "you", message); err != nil {
-			model.notice = "Couldn't save conversation message: " + err.Error()
-		}
-		model.chatLines = appendBounded(model.chatLines, "YOU   "+message)
-		return model, nil
 	}
 	var command tea.Cmd
 	model.input, command = model.input.Update(key)
@@ -676,6 +715,7 @@ func (model *dashboardModel) closeChat() {
 	}
 
 	model.chatScanner = nil
+	model.sendBusy = false
 	model.input.Blur()
 }
 
@@ -728,6 +768,8 @@ func (model dashboardModel) View() string {
 		body = model.viewWatch(contentWidth)
 	case pageForm:
 		body = model.viewForm(contentWidth)
+	case pageHistory:
+		body = model.viewHistory(contentWidth)
 	case pageChat:
 		body = model.viewChat(contentWidth)
 	default:
@@ -735,7 +777,9 @@ func (model dashboardModel) View() string {
 	}
 	footer := styleMuted.Render("↑/↓ navigate   Enter select   R refresh   Esc back   Q quit")
 	if model.page == pageContacts {
-		footer = styleMuted.Render("A add contact   C create invite   R call selected contact   Esc back")
+		footer = styleMuted.Render("A add contact   C create invite   H history   R call selected contact   Esc back")
+	} else if model.page == pageHistory {
+		footer = styleMuted.Render("↑/↓ scroll   R call   Esc contacts")
 	} else if model.page == pageCalls {
 		footer = styleMuted.Render("↑/↓ choose   Enter continue   Esc back")
 	} else if model.page == pageWatch {
@@ -792,7 +836,7 @@ func (model dashboardModel) viewContacts(width int) string {
 			lines = append(lines, line)
 		}
 	}
-	return styleCard.Width(width).Render(styleBrand.Render("CONTACTS") + "\n\n" + strings.Join(lines, "\n") + "\n\n" + styleMuted.Render("A  add contact     C  create invite     R  call selected contact"))
+	return styleCard.Width(width).Render(styleBrand.Render("CONTACTS") + "\n\n" + strings.Join(lines, "\n") + "\n\n" + styleMuted.Render("A  add contact     C  create invite     H  history     R  call selected contact"))
 }
 
 func (model dashboardModel) viewCalls(width int) string {
