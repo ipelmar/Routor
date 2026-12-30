@@ -35,3 +35,22 @@ func TestSavedConversationAvailableOffline(t *testing.T) {
 		t.Fatalf("saved conversation missing: %+v", model.chatLines)
 	}
 }
+
+func TestOfflineComposeQueuesBeforeClearingDraft(t *testing.T) {
+	store := history.NewStore(t.TempDir())
+	model := dashboardModel{historyStore: store, input: textinput.New(), page: pageChat, chatPeer: contactIDForTest}
+	model.input.SetValue("offline message")
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	model = updated.(dashboardModel)
+	if model.input.Value() != "" {
+		t.Fatal("persisted draft was not cleared")
+	}
+	messages, err := store.List(contactIDForTest)
+	if err != nil || len(messages) != 1 || messages[0].State != "pending" {
+		t.Fatalf("%+v %v", messages, err)
+	}
+	updated, _ = model.openConversations()
+	if len(updated.(dashboardModel).conversationPeers) != 1 {
+		t.Fatal("queued conversation missing")
+	}
+}

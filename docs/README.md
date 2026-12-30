@@ -89,18 +89,30 @@ Set `BETTOR_TEST_RANDOMX=1` on that test to use native RandomX at the simulation
 
 ## Privacy and scope
 
-Routor currently supports one live conversation per invocation. Offline delivery, group chat, attachments, and multi-device sync are outside this version. Conversation history is plaintext on the local filesystem, protected by owner-only permissions. Relaytor's end-to-end TLS protects messages before they reach Bettor. The chat process holds the keys; the Bettor primitive stream carries ciphertext. Each entry relay sees the network address of its direct peer, and relays on attached paths may correlate timing. The contact ID API does not expose the other endpoint's IP. See [Relaytor's privacy and limits](https://github.com/ipelmar/Relaytor/blob/main/docs/README.md#privacy-and-limitations).
+Routor currently supports one live conversation per invocation. Remote offline delivery, group chat, attachments, and multi-device sync are outside this version. Conversation history is plaintext on the local filesystem, protected by owner-only permissions. Relaytor's end-to-end TLS protects messages before they reach Bettor. The chat process holds the keys; the Bettor primitive stream carries ciphertext. Each entry relay sees the network address of its direct peer, and relays on attached paths may correlate timing. The contact ID API does not expose the other endpoint's IP. See [Relaytor's privacy and limits](https://github.com/ipelmar/Relaytor/blob/main/docs/README.md#privacy-and-limitations).
 
 ## Saved conversations and responsive input
 
 Under **Contacts**, select a contact and press **H** to open saved messages without connecting. Use **Up/Down** to scroll, **R** to call that contact, and **Esc** to return. History is read from the same `-data` directory used for that conversation; Alice and Bob in the demo have separate directories.
 
-You can type while a call connects. Enter keeps the draft until there is a session. Sends run outside the UI event loop, so a slow network write does not block typing. One message can be sending at a time; pressing Enter again reports that the previous send is pending. The current UI does not provide a durable outgoing queue or delivery/read receipts.
+You can type while a call connects. Enter saves to the queue when the recipient is known; otherwise it keeps the draft. Sends run outside the UI event loop, so a slow network write does not block typing. One message is awaiting acknowledgement at a time; additional messages can be queued. The current UI provides a durable outgoing queue and delivery acknowledgements; read receipts are not implemented.
 
-History files recover an incomplete final append and coordinate concurrent writers using file locks. They remain plaintext local files. A successful send is recorded locally; a failed send is not a saved outgoing message. Session recovery does not provide offline delivery.
+History files recover an incomplete final append and coordinate concurrent writers using file locks. They remain plaintext local files. Messages are saved before transmission, including failed or uncertain deliveries. Session recovery does not provide offline delivery.
 
 ## Next features and verification
 
-The priorities are visible pending/failed message states with draft recovery and retry, application-level delivery acknowledgements, a conversation list including unknown incoming contacts, and a durable opt-in outbox. Group chat, attachments, multi-device support and encrypted local history are not implemented.
+Pending/failed states, retry, delivery acknowledgements, a conversation list and a durable local outbox are implemented. Next priorities are automatic reconnection and remote offline delivery. Group chat, attachments, multi-device support and encrypted local history are not implemented.
 
 The latest UI regression tests cover drafts during connection setup and reading history offline. Before calling a release ready, also exercise two real terminals: call, type in both directions, interrupt routes during a send, disconnect, restart Routor, and reopen the saved conversation. Unit and race tests alone do not establish terminal usability.
+
+## Durable outgoing messages (current release)
+
+The current UI provides pending/failed/delivered states, a Conversations list including unknown contacts, offline composition with M in history, and retry by reconnecting with R. Both dashboard and CLI use the same delivery engine. The outbox is local: transmission resumes when a call connects; it does not auto-dial or deliver while the application is closed. Text still in the composer is not crash-persistent; press Enter to save it.
+
+Protocol version 1 uses bounded newline-delimited JSON hello, message and acknowledgement frames over the authenticated Relaytor session. Both endpoints need the updated Routor. Older raw-text clients fail negotiation. Existing history is retained without retransmitting legacy entries.
+
+Outgoing messages receive random 128-bit IDs and are synced before the composer clears. The recipient saves each ID and message before acknowledging. Repeated IDs with identical text are acknowledged without duplicate history; conflicting content is rejected. Delivered means durably saved by the recipient, not read by a person. Failed means unconfirmed: the recipient may have saved the content before its acknowledgement was lost.
+
+The sender retries one unconfirmed message at a time, every 20 seconds, and ends delivery after 90 seconds without acknowledgement. Failed messages stay saved and retry with the same ID on the next connection. Delivery updates never downgrade an already delivered record. File locks serialize journal updates across processes. File and directory sync precede success. The append-only journal folds state updates when read; compaction and size limits are not yet implemented.
+
+Tests cover bidirectional queue draining, reopening persistent stores, and reconnecting after a lost acknowledgement without duplicate delivery. Real two-terminal and Bettor route disruption tests remain necessary for release verification. Remaining features include background auto-reconnection, remote offline mailboxes, read receipts, attachments, groups and encrypted local history.

@@ -8,17 +8,16 @@ import (
 	"flag"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/ipelmar/Relaytor/src/relaytor"
 	"github.com/ipelmar/Routor/src/internal/contacts"
 	"github.com/ipelmar/Routor/src/internal/history"
+	"github.com/ipelmar/Routor/src/internal/messaging"
 )
 
 const usage = `Usage: routor [-socket PATH] [-data DIR] COMMAND
@@ -27,6 +26,8 @@ const usage = `Usage: routor [-socket PATH] [-data DIR] COMMAND
   id                          Print your Relaytor contact ID
   contact add NAME ID          Save a contact locally
   contacts                    List saved contacts
+  conversations               List saved conversation IDs
+  queue CONTACT TEXT          Save an offline outgoing message
   invite CONTACT FILE          Create a private invite file
   ring CONTACT                 Call a contact through their Bettor inbox
   incoming                     Check for a call in your Bettor inbox
@@ -73,6 +74,30 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	store := contacts.Store{Directory: filepath.Join(*dataDirectory, "contacts")}
 	conversationHistory := history.NewStore(filepath.Join(*dataDirectory, "history"))
 	switch args[0] {
+	case "conversations":
+		peers, err := conversationHistory.Conversations()
+		if err != nil {
+			return err
+		}
+		for _, peer := range peers {
+			fmt.Fprintln(output, peer)
+		}
+		return nil
+	case "queue":
+		if len(args) != 3 {
+			return errors.New("use: routor queue CONTACT TEXT")
+		}
+		peer, err := store.Resolve(args[1])
+		if err != nil {
+			return err
+		}
+		message, err := conversationHistory.Queue(peer, args[2])
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(output, "Queued", message.ID)
+		return nil
+
 	case "contact":
 		if len(args) != 4 || args[1] != "add" {
 			return errors.New("use: routor contact add NAME ID")
@@ -279,70 +304,55 @@ func chat(parent context.Context, socket, action, value string, conversationHist
 }
 
 func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, conversationHistory history.Store, input io.Reader, output, diagnostics io.Writer) error {
-	inputError := make(chan error, 1)
+	delivery := messaging.Start(ctx, session, string(session.PeerID), conversationHistory)
+	defer delivery.Close()
+	inputErrors := make(chan error, 1)
 	go func() {
 		scanner := bufio.NewScanner(input)
 		scanner.Buffer(make([]byte, 4096), 64<<10)
 		for scanner.Scan() {
-			if ctx.Err() != nil {
-				return
-			}
-			message := scanner.Text()
-			if message == "/quit" {
-				session.Close()
+			text := scanner.Text()
+			if text == "/quit" {
 				cancel()
 				return
 			}
-			if message == "" {
+			if text == "" {
 				continue
 			}
-			if len(message) > 4096 || !utf8.ValidString(message) || terminalText(message) != message {
-				fmt.Fprintln(diagnostics, "Message must be valid text of at most 4096 bytes.")
-				continue
-			}
-			if _, err := session.Write([]byte(message + "\n")); err != nil {
-				inputError <- err
-				cancel()
+			if _, err := conversationHistory.Queue(string(session.PeerID), text); err != nil {
+				inputErrors <- err
 				return
 			}
-			if err := conversationHistory.Append(string(session.PeerID), "you", message); err != nil {
-				fmt.Fprintln(diagnostics, "Couldn't save conversation message:", err)
-			}
+			delivery.Retry()
 		}
-		if ctx.Err() != nil {
-			return
-		}
-		if err := scanner.Err(); err != nil {
-			inputError <- err
-			cancel()
-			return
-		}
-		session.Close()
-		cancel()
+		inputErrors <- scanner.Err()
 	}()
-	messageScanner := bufio.NewScanner(session)
-	messageScanner.Buffer(make([]byte, 4096), 64<<10)
+	seen := map[string]string{}
+	previous, _ := conversationHistory.List(string(session.PeerID))
+	for _, message := range previous {
+		seen[message.Direction+":"+message.ID] = message.State
+	}
 	for {
-		if messageScanner.Scan() {
-			message := terminalText(messageScanner.Text())
-			if err := conversationHistory.Append(string(session.PeerID), "them", message); err != nil {
-				fmt.Fprintln(diagnostics, "Couldn't save conversation message:", err)
-			}
-			fmt.Fprintf(output, "peer> %s\n", message)
-			continue
-		}
-		if err := messageScanner.Err(); err != nil {
-			select {
-			case err := <-inputError:
-				return err
-			default:
-			}
-			if ctx.Err() != nil || errors.Is(err, net.ErrClosed) {
-				return nil
-			}
+		select {
+		case err := <-inputErrors:
 			return err
+		case <-ctx.Done():
+			return nil
+		case <-delivery.Done:
+			return delivery.Error()
+		case <-delivery.Changes:
+			messages, err := conversationHistory.List(string(session.PeerID))
+			if err != nil {
+				return err
+			}
+			for _, message := range messages {
+				key := message.Direction + ":" + message.ID
+				state, exists := seen[key]
+				if message.ID != "" && (!exists || state != message.State) {
+					fmt.Fprintf(output, "%s> %s [%s]\n", message.Direction, terminalText(message.Text), message.State)
+					seen[key] = message.State
+				}
+			}
 		}
-		fmt.Fprintln(diagnostics, "Contact disconnected.")
-		return nil
 	}
 }

@@ -4,15 +4,7 @@ import (
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/ipelmar/Relaytor/src/relaytor"
 )
-
-type dashboardSendResult struct {
-	session      *relaytor.Session
-	text         string
-	err          error
-	historyError error
-}
 
 func (model dashboardModel) openHistory(peer string) (tea.Model, tea.Cmd) {
 	messages, err := model.historyStore.List(peer)
@@ -27,7 +19,7 @@ func (model dashboardModel) openHistory(peer string) (tea.Model, tea.Cmd) {
 		if message.Direction == "you" {
 			prefix = "YOU   "
 		}
-		model.chatLines = append(model.chatLines, prefix+terminalText(message.Text))
+		model.chatLines = append(model.chatLines, prefix+messageLabel(message))
 	}
 	model.historyOffset = max(0, len(model.chatLines)-12)
 	model.page = pageHistory
@@ -45,6 +37,11 @@ func (model dashboardModel) updateHistory(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		model.historyOffset = max(0, model.historyOffset-1)
 	case "down":
 		model.historyOffset = min(max(0, len(model.chatLines)-12), model.historyOffset+1)
+	case "m":
+		model.page = pageChat
+		model.chatState = "Offline · messages queue until you call"
+		model.input.Reset()
+		return model, model.input.Focus()
 	case "r":
 		return model.beginSession("ring", model.chatPeer)
 	}

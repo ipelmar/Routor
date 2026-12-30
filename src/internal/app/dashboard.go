@@ -15,6 +15,7 @@ import (
 	"github.com/ipelmar/Relaytor/src/relaytor"
 	"github.com/ipelmar/Routor/src/internal/contacts"
 	"github.com/ipelmar/Routor/src/internal/history"
+	"github.com/ipelmar/Routor/src/internal/messaging"
 )
 
 type dashboardPage uint8
@@ -27,6 +28,7 @@ const (
 	pageForm
 	pageChat
 	pageHistory
+	pageConversations
 )
 
 type dashboardForm uint8
@@ -41,42 +43,45 @@ const (
 )
 
 type dashboardModel struct {
-	ctx             context.Context
-	socket          string
-	store           contacts.Store
-	historyStore    history.Store
-	page            dashboardPage
-	form            dashboardForm
-	input           textinput.Model
-	formPrompt      string
-	contactName     string
-	contacts        []contacts.Contact
-	selected        int
-	menuSelected    int
-	callSelected    int
-	watchStatus     string
-	watchBusy       bool
-	watchInvite     string
-	watchPeer       string
-	ignoredInvite   string
-	watchContext    context.Context
-	cancelWatch     context.CancelFunc
-	sessionCancel   context.CancelFunc
-	width           int
-	height          int
-	contactID       string
-	ready           bool
-	statusKnown     bool
-	statusBusy      bool
-	notice          string
-	client          *relaytor.Session
-	chatScanner     *bufio.Scanner
-	sessionProgress chan string
-	chatPeer        string
-	chatState       string
-	chatLines       []string
-	sendBusy        bool
-	historyOffset   int
+	delivery             *messaging.Session
+	conversationPeers    []string
+	conversationSelected int
+	ctx                  context.Context
+	socket               string
+	store                contacts.Store
+	historyStore         history.Store
+	page                 dashboardPage
+	form                 dashboardForm
+	input                textinput.Model
+	formPrompt           string
+	contactName          string
+	contacts             []contacts.Contact
+	selected             int
+	menuSelected         int
+	callSelected         int
+	watchStatus          string
+	watchBusy            bool
+	watchInvite          string
+	watchPeer            string
+	ignoredInvite        string
+	watchContext         context.Context
+	cancelWatch          context.CancelFunc
+	sessionCancel        context.CancelFunc
+	width                int
+	height               int
+	contactID            string
+	ready                bool
+	statusKnown          bool
+	statusBusy           bool
+	notice               string
+	client               *relaytor.Session
+	chatScanner          *bufio.Scanner
+	sessionProgress      chan string
+	chatPeer             string
+	chatState            string
+	chatLines            []string
+	sendBusy             bool
+	historyOffset        int
 }
 
 type dashboardStatusMsg struct {
@@ -135,6 +140,7 @@ var dashboardMenu = []string{
 	"Overview",
 	"Contacts",
 	"Calls",
+	"Conversations",
 }
 
 func runDashboard(ctx context.Context, socket, data string, input io.Reader, output, diagnostics io.Writer) error {
@@ -227,6 +233,9 @@ func (model dashboardModel) beginSession(action, value string) (dashboardModel, 
 	model.page = pageChat
 	model.chatState = "Building Relaytor circuit"
 	model.chatPeer = ""
+	if action == "ring" {
+		model.chatPeer = value
+	}
 	model.chatLines = nil
 	model.input.Reset()
 	model.input.Focus()
@@ -271,20 +280,18 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		model.width, model.height = message.Width, message.Height
 		return model, nil
-	case dashboardSendResult:
-		if message.session != model.client {
+	case dashboardDeliveryChanged:
+		if message.delivery != model.delivery {
 			return model, nil
 		}
-		model.sendBusy = false
+		model.reloadMessages()
 		if message.err != nil {
-			model.notice = "Message send failed: " + message.err.Error()
-		} else {
-			model.chatLines = appendBounded(model.chatLines, "YOU   "+message.text)
-			if message.historyError != nil {
-				model.notice = "Couldn't save message: " + message.historyError.Error()
-			}
+			model.notice = "Disconnected; queued messages are saved. " + message.err.Error()
+			model.closeChat()
+			model.page = pageHistory
+			return model, nil
 		}
-		return model, nil
+		return model, waitDelivery(model.delivery)
 	case dashboardStatusMsg:
 		model.statusBusy = false
 		model.statusKnown = message.err == nil && contacts.ValidID(string(message.status.ContactID))
@@ -338,10 +345,10 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		focusCommand := model.input.Focus()
-		model.chatScanner = bufio.NewScanner(message.session)
-		model.chatScanner.Buffer(make([]byte, 4096), 64<<10)
+		model.reloadMessages()
+		model.delivery = messaging.Start(model.ctx, message.session, model.chatPeer, model.historyStore)
 		model.page = pageChat
-		return model, tea.Batch(focusCommand, model.readSession(), sessionHealthTick(model.client))
+		return model, tea.Batch(focusCommand, waitDelivery(model.delivery), sessionHealthTick(model.client))
 	case dashboardSessionHealthMsg:
 		if message.session != model.client || model.client == nil {
 			return model, nil
@@ -415,6 +422,9 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return model, nil
 	case tea.KeyMsg:
+		if model.page == pageConversations {
+			return model.updateConversations(message)
+		}
 		if model.page == pageHistory {
 			return model.updateHistory(message)
 		}
@@ -502,7 +512,7 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 		} else {
 			return model.activateMenu()
 		}
-	case "1", "2", "3":
+	case "1", "2", "3", "4":
 		model.menuSelected = int(key.String()[0] - '1')
 		return model.activateMenu()
 	}
@@ -518,6 +528,8 @@ func (model dashboardModel) activateMenu() (tea.Model, tea.Cmd) {
 	case 1:
 		model.page = pageContacts
 		return model, model.loadContacts()
+	case 3:
+		return model.openConversations()
 	case 2:
 		model.page = pageCalls
 	}
@@ -657,39 +669,30 @@ func (model dashboardModel) updateChat(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		model.notice = "Chat closed."
 		return model, nil
 	case "enter":
-		if model.sendBusy {
-			model.notice = "Previous message is still sending."
-			return model, nil
-		}
 		message := strings.TrimSpace(model.input.Value())
-		if model.client == nil && message != "/quit" {
-			model.notice = "Connecting; your draft is kept."
-			return model, nil
-		}
-		model.input.SetValue("")
 		if message == "/quit" {
 			model.closeChat()
 			model.page = pageHome
-			model.notice = "Chat closed."
 			return model, nil
 		}
-		if message == "" || model.client == nil {
+		if message == "" {
 			return model, nil
 		}
-		if len(message) > 4096 || terminalText(message) != message {
-			model.notice = "Message must be plain text up to 4096 bytes."
+		if model.chatPeer == "" {
+			model.notice = "Connecting; your draft is kept."
 			return model, nil
 		}
-		model.sendBusy = true
-		session, store, peer := model.client, model.historyStore, model.chatPeer
-		return model, func() tea.Msg {
-			_, err := session.Write([]byte(message + "\n"))
-			var historyError error
-			if err == nil {
-				historyError = store.Append(peer, "you", message)
-			}
-			return dashboardSendResult{session, message, err, historyError}
+		if _, err := model.historyStore.Queue(model.chatPeer, message); err != nil {
+			model.notice = err.Error()
+			return model, nil
 		}
+		model.input.Reset()
+		model.reloadMessages()
+		if model.delivery != nil {
+			model.delivery.Retry()
+		}
+		model.notice = "Message saved to outgoing queue."
+		return model, nil
 	}
 	var command tea.Cmd
 	model.input, command = model.input.Update(key)
@@ -705,6 +708,10 @@ func appendBounded(lines []string, line string) []string {
 }
 
 func (model *dashboardModel) closeChat() {
+	if model.delivery != nil {
+		model.delivery.Close()
+		model.delivery = nil
+	}
 	if model.client != nil {
 		_ = model.client.Close()
 		model.client = nil
@@ -715,7 +722,6 @@ func (model *dashboardModel) closeChat() {
 	}
 
 	model.chatScanner = nil
-	model.sendBusy = false
 	model.input.Blur()
 }
 
@@ -768,6 +774,8 @@ func (model dashboardModel) View() string {
 		body = model.viewWatch(contentWidth)
 	case pageForm:
 		body = model.viewForm(contentWidth)
+	case pageConversations:
+		body = model.viewConversations(contentWidth)
 	case pageHistory:
 		body = model.viewHistory(contentWidth)
 	case pageChat:
@@ -779,7 +787,7 @@ func (model dashboardModel) View() string {
 	if model.page == pageContacts {
 		footer = styleMuted.Render("A add contact   C create invite   H history   R call selected contact   Esc back")
 	} else if model.page == pageHistory {
-		footer = styleMuted.Render("↑/↓ scroll   R call   Esc contacts")
+		footer = styleMuted.Render("↑/↓ scroll   M compose offline   R call/retry   Esc contacts")
 	} else if model.page == pageCalls {
 		footer = styleMuted.Render("↑/↓ choose   Enter continue   Esc back")
 	} else if model.page == pageWatch {

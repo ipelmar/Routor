@@ -35,7 +35,7 @@ export PATH="$HOME/.local/bin:$PATH"
 routor
 ```
 
-The full-screen interface is organized into **Overview**, **Contacts**, and **Calls**. Add people and create invites under Contacts; wait for a call or join one under Calls. Use the arrow keys and Enter, or the number keys on the home screen. Press **Q** to quit. The Bettor node keeps running in the background.
+The full-screen interface is organized into **Overview**, **Contacts**, **Calls**, and **Conversations**. Add people and create invites under Contacts; wait for a call or join one under Calls. Use the arrow keys and Enter, or the number keys on the home screen. Press **Q** to quit. The Bettor node keeps running in the background.
 
 Both people run `routor id` and exchange the full contact IDs over a trusted channel. A contact ID is different from a libp2p peer ID. Save the other person's contact ID under Contacts. Select a contact and press **H** to read saved messages without placing a call; use the arrow keys to scroll. The caller selects that contact and presses **R**; the receiver opens Calls → Scan for incoming calls and presses Enter to accept.
 
@@ -67,3 +67,17 @@ See the [technical guide](docs/README.md) for starting Bettor, configuring the s
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+## Reliable messages and offline composition
+
+Update Routor on **both endpoints**: chats now use a versioned message protocol. Existing local history is retained.
+
+Messages are saved before sending and show **pending**, **failed**, or **delivered**. Delivered means the recipient saved the message, not that they read it. Reconnecting retries unconfirmed messages using their original IDs, preventing duplicate history after a lost acknowledgement.
+
+Open **Conversations** to browse saved chats, including people outside Contacts. In a history screen, **M** opens offline composition and **R** calls the contact. Enter queues a message. Queued messages survive closing Routor and are sent on the next connection. Both users must eventually establish a call; there is no remote offline mailbox or background auto-dialer.
+
+```sh
+routor queue bob "Send this when we next connect"
+routor conversations
+routor ring bob
+```

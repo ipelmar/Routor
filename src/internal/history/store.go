@@ -16,6 +16,9 @@ import (
 )
 
 type Message struct {
+	ID        string    `json:"id,omitempty"`
+	State     string    `json:"state,omitempty"`
+	Failure   string    `json:"failure,omitempty"`
 	Time      time.Time `json:"time"`
 	Direction string    `json:"direction"`
 	Text      string    `json:"text"`
@@ -37,7 +40,11 @@ func (store Store) Append(contactID, direction, text string) error {
 	if direction != "you" && direction != "them" {
 		return errors.New("invalid message direction")
 	}
-	encoded, err := json.Marshal(Message{Time: time.Now().UTC(), Direction: direction, Text: text})
+	return store.appendRecord(contactID, Message{Time: time.Now().UTC(), Direction: direction, Text: text})
+}
+
+func (store Store) appendRecord(contactID string, message Message) error {
+	encoded, err := json.Marshal(message)
 	if err != nil {
 		return err
 	}
@@ -70,7 +77,15 @@ func (store Store) Append(contactID, direction, text string) error {
 	}
 	syncError := file.Sync()
 	closeError := file.Close()
-	return errors.Join(writeError, syncError, closeError)
+	if err := errors.Join(writeError, syncError, closeError); err != nil {
+		return err
+	}
+	directory, err := os.Open(store.Directory)
+	if err != nil {
+		return err
+	}
+	defer directory.Close()
+	return directory.Sync()
 }
 
 func (store Store) List(contactID string) ([]Message, error) {
@@ -91,6 +106,7 @@ func (store Store) List(contactID string) ([]Message, error) {
 		return nil, err
 	}
 	messages := make([]Message, 0)
+	positions := map[string]int{}
 	reader := bufio.NewReader(file)
 	for {
 		line, err := reader.ReadBytes('\n')
@@ -106,6 +122,14 @@ func (store Store) List(contactID string) ([]Message, error) {
 		}
 		if message.Direction != "you" && message.Direction != "them" {
 			return nil, errors.New("invalid conversation history entry")
+		}
+		if message.ID != "" {
+			key := message.Direction + ":" + message.ID
+			if index, ok := positions[key]; ok {
+				messages[index] = message
+				continue
+			}
+			positions[key] = len(messages)
 		}
 		messages = append(messages, message)
 	}
