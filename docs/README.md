@@ -90,3 +90,17 @@ Set `BETTOR_TEST_RANDOMX=1` on that test to use native RandomX at the simulation
 ## Privacy and scope
 
 Routor currently supports one live conversation per invocation. Offline delivery, group chat, attachments, and multi-device sync are outside this version. Conversation history is plaintext on the local filesystem, protected by owner-only permissions. Relaytor's end-to-end TLS protects messages before they reach Bettor. The chat process holds the keys; the Bettor primitive stream carries ciphertext. Each entry relay sees the network address of its direct peer, and relays on attached paths may correlate timing. The contact ID API does not expose the other endpoint's IP. See [Relaytor's privacy and limits](https://github.com/ipelmar/Relaytor/blob/main/docs/README.md#privacy-and-limitations).
+
+## Saved conversations and responsive input
+
+Under **Contacts**, select a contact and press **H** to open saved messages without connecting. Use **Up/Down** to scroll, **R** to call that contact, and **Esc** to return. History is read from the same `-data` directory used for that conversation; Alice and Bob in the demo have separate directories.
+
+You can type while a call connects. Enter keeps the draft until there is a session. Sends run outside the UI event loop, so a slow network write does not block typing. One message can be sending at a time; pressing Enter again reports that the previous send is pending. The current UI does not provide a durable outgoing queue or delivery/read receipts.
+
+History files recover an incomplete final append and coordinate concurrent writers using file locks. They remain plaintext local files. A successful send is recorded locally; a failed send is not a saved outgoing message. Session recovery does not provide offline delivery.
+
+## Next features and verification
+
+The priorities are visible pending/failed message states with draft recovery and retry, application-level delivery acknowledgements, a conversation list including unknown incoming contacts, and a durable opt-in outbox. Group chat, attachments, multi-device support and encrypted local history are not implemented.
+
+The latest UI regression tests cover drafts during connection setup and reading history offline. Before calling a release ready, also exercise two real terminals: call, type in both directions, interrupt routes during a send, disconnect, restart Routor, and reopen the saved conversation. Unit and race tests alone do not establish terminal usability.

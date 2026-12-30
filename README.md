@@ -8,6 +8,7 @@ Routor is a terminal chat client built on the [Relaytor Go library](https://gith
 
 - **Relaytor contacts.** Save a stable contact ID under a local nickname.
 - **Private invitations.** Share an invite file with a specific contact. Bettor publishes and fetches the encrypted meeting offer through its onion circuits.
+- **Offline history viewer.** Select a contact and press **H** to read saved messages without placing a call.
 - **Live terminal chat.** Open a two-way session with an authenticated contact. Conversations are saved locally by contact ID and restored when you call again.
 
 ## Quick setup
@@ -31,7 +32,6 @@ git clone https://github.com/ipelmar/Routor.git
 cd Routor
 ./scripts/install.sh
 export PATH="$HOME/.local/bin:$PATH"
-export PATH="$(go env GOPATH)/bin:$PATH"
 routor
 ```
 
@@ -51,14 +51,14 @@ routor ring bob
 routor incoming
 ```
 
-`routor incoming` checks once and prints a private invite for manual joining. For the interactive accept flow, use the Calls screen. Once connected, each person can type a message and press Enter. Type `/quit` to disconnect.
+`routor incoming` checks once and prints a private invite for manual joining. For the interactive accept flow, use the Calls screen. Once connected, each person can type a message and press Enter. Type `/quit` to disconnect. You can draft messages while connecting, and a slow send leaves the interface responsive.
 
 Routor depends on the Relaytor Go module for contact validation, call setup, and raw byte-stream sessions. It does not import Bettor's internal Go packages.
 
 ## Developer quick start
 
 ```sh
-go test -race ./...
+./scripts/test.sh
 ./scripts/build.sh
 ```
 
