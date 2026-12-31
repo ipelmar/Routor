@@ -315,26 +315,28 @@ func chat(parent context.Context, socket, action, value string, conversationHist
 			fmt.Fprintf(output, "%s%s\n", prefix, terminalText(message.Text))
 		}
 	}
-	return exchangeMessages(ctx, cancel, session, conversationHistory, input, output, previous, action == "resume")
+	return exchangeMessages(ctx, cancel, session, conversationHistory, input, output, diagnostics, previous, action == "resume")
 }
 
-func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, conversationHistory history.Store, input io.Reader, output io.Writer, previous []history.Message, resumed bool) error {
+func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, conversationHistory history.Store, input io.Reader, output, diagnostics io.Writer, previous []history.Message, resumed bool) error {
 	delivery := messaging.Start(ctx, session, string(session.PeerID), conversationHistory, resumed)
 	defer delivery.Close()
 	inputErrors := make(chan error, 1)
+	endCall := make(chan struct{})
 	go func() {
 		scanner := bufio.NewScanner(input)
 		scanner.Buffer(make([]byte, 4096), 64<<10)
 		for scanner.Scan() {
 			text := scanner.Text()
 			if text == "/quit" {
-				_ = session.Close()
-				_ = session.Suspend()
-				_ = discardChat(chatCheckpoint(conversationHistory))
-				cancel()
+				close(endCall)
 				return
 			}
 			if text == "" {
+				continue
+			}
+			if !history.ValidText(text) {
+				fmt.Fprintln(diagnostics, "Message must be plain text up to 4096 bytes.")
 				continue
 			}
 			if _, err := conversationHistory.Queue(string(session.PeerID), text); err != nil {
@@ -355,12 +357,22 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *r
 	}
 	for {
 		select {
+		case <-endCall:
+			closeError := session.Close()
+			suspendError := session.Suspend()
+			discardError := discardChat(chatCheckpoint(conversationHistory))
+			cancel()
+			return errors.Join(closeError, suspendError, discardError, refresh())
 		case err := <-inputErrors:
 			return errors.Join(err, refresh())
 		case <-ctx.Done():
 			return refresh()
 		case <-delivery.Done:
-			return errors.Join(delivery.Error(), refresh())
+			err := delivery.Error()
+			if errors.Is(err, io.EOF) {
+				err = nil
+			}
+			return errors.Join(err, refresh())
 		case <-delivery.Changes:
 			if err := refresh(); err != nil {
 				return err
@@ -381,7 +393,11 @@ func newChatDisplay(previous []history.Message, output io.Writer) func([]history
 			if message.ID == "" || (exists && state == message.State) {
 				continue
 			}
-			if _, err := fmt.Fprintf(output, "%s> %s [%s]\n", message.Direction, terminalText(message.Text), message.State); err != nil {
+			label := message.Direction
+			if label == "them" {
+				label = "peer"
+			}
+			if _, err := fmt.Fprintf(output, "%s> %s [%s]\n", label, terminalText(message.Text), message.State); err != nil {
 				return err
 			}
 			seen[key] = message.State

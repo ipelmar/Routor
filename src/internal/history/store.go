@@ -109,7 +109,7 @@ func (store Store) List(contactID string) ([]Message, error) {
 	positions := map[string]int{}
 	reader := bufio.NewReader(file)
 	for {
-		line, err := reader.ReadBytes('\n')
+		line, err := readJournalLine(reader)
 		if errors.Is(err, io.EOF) {
 			break
 		}
@@ -173,5 +173,22 @@ func truncateIncompleteRecord(file *os.File) error {
 		}
 		end = start
 	}
+	if info.Size() == 0 {
+		return nil
+	}
 	return file.Truncate(0)
+}
+
+// Most records fit in the buffered reader. Allocate only for longer records.
+func readJournalLine(reader *bufio.Reader) ([]byte, error) {
+	line, err := reader.ReadSlice('\n')
+	if !errors.Is(err, bufio.ErrBufferFull) {
+		return line, err
+	}
+	complete := bytes.Clone(line)
+	for errors.Is(err, bufio.ErrBufferFull) {
+		line, err = reader.ReadSlice('\n')
+		complete = append(complete, line...)
+	}
+	return complete, err
 }

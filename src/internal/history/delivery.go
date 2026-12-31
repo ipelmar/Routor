@@ -66,7 +66,10 @@ func (store Store) Queue(peer, text string) (Message, error) {
 		return Message{}, err
 	}
 	message := Message{ID: hex.EncodeToString(id[:]), Time: time.Now().UTC(), Direction: "you", Text: text, State: "pending"}
-	err := store.transaction(peer, func([]Message) (*Message, error) { return &message, nil })
+	if !contacts.ValidID(peer) {
+		return Message{}, errors.New("invalid contact ID")
+	}
+	err := store.appendRecord(peer, message)
 	return message, err
 }
 func (store Store) Receive(peer, id, text string) error {
@@ -89,7 +92,7 @@ func (store Store) SetState(peer, id, state, failure string) error {
 	return store.transaction(peer, func(messages []Message) (*Message, error) {
 		for _, message := range messages {
 			if message.ID == id && message.Direction == "you" {
-				if message.State == "delivered" {
+				if message.State == "delivered" || (message.State == state && message.Failure == failure) {
 					return nil, nil
 				}
 				message.State = state

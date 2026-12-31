@@ -116,12 +116,13 @@ type dashboardSessionProgressMsg struct {
 type dashboardNoticeMsg string
 
 type dashboardIncomingMsg struct {
+	watch context.Context
 	call  relaytor.IncomingCall
 	found bool
 	err   error
 }
 
-type dashboardScanTickMsg struct{}
+type dashboardScanTickMsg struct{ watch context.Context }
 type dashboardSessionHealthMsg struct{ session *relaytor.Session }
 
 func sessionHealthTick(session *relaytor.Session) tea.Cmd {
@@ -282,7 +283,7 @@ func (model dashboardModel) scanIncomingCall() tea.Cmd {
 	}
 	return func() tea.Msg {
 		call, found, err := relaytor.NewClient(socket).Incoming(ctx)
-		return dashboardIncomingMsg{call: call, found: found, err: err}
+		return dashboardIncomingMsg{watch: ctx, call: call, found: found, err: err}
 	}
 }
 
@@ -321,6 +322,7 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 			model.notice = message.err.Error()
 		} else {
 			model.contacts = message.contacts
+			model.selected = min(model.selected, max(0, len(model.contacts)-1))
 		}
 		return model, nil
 	case dashboardSessionStartMsg:
@@ -403,18 +405,18 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.notice = string(message)
 		return model, nil
 	case dashboardIncomingMsg:
-		model.watchBusy = false
-		if model.page != pageWatch {
+		if model.page != pageWatch || message.watch != model.watchContext {
 			return model, nil
 		}
+		model.watchBusy = false
 		if message.err != nil {
 			model.watchStatus = "DHT scan failed: " + message.err.Error()
-			return model, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{} })
+			return model, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{watch: model.watchContext} })
 		}
 		if message.found {
 			if !contacts.ValidID(string(message.call.Caller)) {
 				model.watchStatus = "Bettor returned an invalid incoming call."
-				return model, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{} })
+				return model, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{watch: model.watchContext} })
 			}
 			if string(message.call.Invite) != model.ignoredInvite {
 				model.watchInvite = string(message.call.Invite)
@@ -425,9 +427,9 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		} else {
 			model.watchStatus = "No incoming calls yet. Checking the DHT again shortly…"
 		}
-		return model, tea.Tick(8*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{} })
+		return model, tea.Tick(8*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{watch: model.watchContext} })
 	case dashboardScanTickMsg:
-		if model.page == pageWatch && !model.watchBusy && model.watchInvite == "" {
+		if model.page == pageWatch && message.watch == model.watchContext && !model.watchBusy && model.watchInvite == "" {
 			model.watchBusy = true
 			return model, model.scanIncomingCall()
 		}
@@ -571,6 +573,9 @@ func (model dashboardModel) beginForm(kind dashboardForm, prompt, value string) 
 }
 
 func (model dashboardModel) updateForm(key tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if key.String() == "ctrl+c" {
+		return model, tea.Quit
+	}
 	if key.String() == "esc" {
 		model.page = pageHome
 		model.form = formNone

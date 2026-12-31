@@ -138,7 +138,7 @@ func TestChatDisplayKeepsMessagesArrivingAfterHistoryWasPrinted(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if got := display.String(); got != "you> sent [delivered]\nthem> early reply [received]\n" {
+	if got := display.String(); got != "you> sent [delivered]\npeer> early reply [received]\n" {
 		t.Fatalf("displayed %q", got)
 	}
 }

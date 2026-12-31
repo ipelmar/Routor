@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"github.com/ipelmar/Routor/src/internal/contacts"
 	"path/filepath"
 	"testing"
 
@@ -46,5 +47,42 @@ func TestDashboardIgnoresPreviousCallSetupResults(t *testing.T) {
 		if command != nil || model.page != pageChat || model.chatState != "Connecting to new contact" || contextToCancel.Err() != nil {
 			t.Fatal("an earlier call changed the current call")
 		}
+	}
+}
+
+func TestDashboardIgnoresStaleInboxResultsAndTimers(t *testing.T) {
+	expired, cancelExpired := context.WithCancel(context.Background())
+	cancelExpired()
+	active, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	model := dashboardModel{page: pageWatch, watchContext: active, watchBusy: true, watchStatus: "checking"}
+	for _, message := range []tea.Msg{
+		dashboardIncomingMsg{watch: expired, err: context.Canceled},
+		dashboardScanTickMsg{watch: expired},
+	} {
+		updated, command := model.Update(message)
+		next := updated.(dashboardModel)
+		if command != nil || !next.watchBusy || next.watchStatus != "checking" {
+			t.Fatal("obsolete scan changed the active scan")
+		}
+	}
+}
+
+func TestDashboardClampsSelectionAfterContactListShrinks(t *testing.T) {
+	model := dashboardModel{page: pageContacts, selected: 3}
+	updated, _ := model.Update(dashboardContactsMsg{contacts: []contacts.Contact{{Name: "alice", ID: contactIDForTest}}})
+	if got := updated.(dashboardModel).selected; got != 0 {
+		t.Fatalf("selected %d for one contact", got)
+	}
+}
+
+func TestDashboardCanQuitFromContactForm(t *testing.T) {
+	model := dashboardModel{page: pageForm, input: textinput.New()}
+	_, command := model.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if command == nil {
+		t.Fatal("Ctrl+C was swallowed by form")
+	}
+	if _, ok := command().(tea.QuitMsg); !ok {
+		t.Fatal("Ctrl+C did not quit")
 	}
 }
