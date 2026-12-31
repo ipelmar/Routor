@@ -27,6 +27,8 @@ const usage = `Usage: routor [-socket PATH] [-data DIR] COMMAND
   contact add NAME ID          Save a contact locally
   contacts                    List saved contacts
   conversations               List saved conversation IDs
+  resume                      Resume the saved Relaytor call
+  discard-call                Remove the saved call checkpoint
   queue CONTACT TEXT          Save an offline outgoing message
   invite CONTACT FILE          Create a private invite file
   ring CONTACT                 Call a contact through their Bettor inbox
@@ -74,6 +76,11 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	store := contacts.Store{Directory: filepath.Join(*dataDirectory, "contacts")}
 	conversationHistory := history.NewStore(filepath.Join(*dataDirectory, "history"))
 	switch args[0] {
+	case "discard-call":
+		return discardChat(chatCheckpoint(conversationHistory))
+	case "resume":
+		return chat(ctx, *socketPath, "resume", "", conversationHistory, input, output, diagnostics)
+
 	case "conversations":
 		peers, err := conversationHistory.Conversations()
 		if err != nil {
@@ -257,12 +264,20 @@ func chat(parent context.Context, socket, action, value string, conversationHist
 	ctx, cancel := context.WithCancel(parent)
 	defer cancel()
 	client := relaytor.NewClient(socket)
-	options := relaytor.SessionOptions{OnProgress: func(text string) {
+	path := chatCheckpoint(conversationHistory)
+	if action != "resume" {
+		if err := requireNewChat(path); err != nil {
+			return err
+		}
+	}
+	options := relaytor.SessionOptions{StatePath: path, OnProgress: func(text string) {
 		fmt.Fprintln(diagnostics, terminalText(text))
 	}}
 	var session *relaytor.Session
 	var err error
 	switch action {
+	case "resume":
+		session, err = client.Resume(ctx, path, options)
 	case "ring":
 		var contactID relaytor.ContactID
 		contactID, err = relaytor.ParseContactID(value)
@@ -286,7 +301,7 @@ func chat(parent context.Context, socket, action, value string, conversationHist
 		}
 		return err
 	}
-	defer session.Close()
+	defer session.Suspend()
 	fmt.Fprintf(diagnostics, "Connected to %s. Type a message or /quit.\n", session.PeerID)
 	previous, historyError := conversationHistory.List(string(session.PeerID))
 	if historyError != nil {
@@ -300,11 +315,11 @@ func chat(parent context.Context, socket, action, value string, conversationHist
 			fmt.Fprintf(output, "%s%s\n", prefix, terminalText(message.Text))
 		}
 	}
-	return exchangeMessages(ctx, cancel, session, conversationHistory, input, output, diagnostics)
+	return exchangeMessages(ctx, cancel, session, conversationHistory, input, output, diagnostics, action == "resume")
 }
 
-func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, conversationHistory history.Store, input io.Reader, output, diagnostics io.Writer) error {
-	delivery := messaging.Start(ctx, session, string(session.PeerID), conversationHistory)
+func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, conversationHistory history.Store, input io.Reader, output, diagnostics io.Writer, resumed bool) error {
+	delivery := messaging.Start(ctx, session, string(session.PeerID), conversationHistory, resumed)
 	defer delivery.Close()
 	inputErrors := make(chan error, 1)
 	go func() {
@@ -313,6 +328,9 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *r
 		for scanner.Scan() {
 			text := scanner.Text()
 			if text == "/quit" {
+				_ = session.Close()
+				_ = session.Suspend()
+				_ = discardChat(chatCheckpoint(conversationHistory))
 				cancel()
 				return
 			}

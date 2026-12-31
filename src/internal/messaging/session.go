@@ -3,6 +3,7 @@ package messaging
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,11 +33,13 @@ type Session struct {
 	Done       chan struct{}
 	mutex      sync.Mutex
 	err        error
+	resumed    bool
 }
 
-func Start(parent context.Context, connection net.Conn, peer string, store history.Store) *Session {
+func Start(parent context.Context, connection net.Conn, peer string, store history.Store, resumed ...bool) *Session {
 	ctx, cancel := context.WithCancel(parent)
 	session := &Session{store: store, peer: peer, connection: connection, ctx: ctx, cancel: cancel, writes: make(chan frame, 64), wake: make(chan struct{}, 1), Changes: make(chan struct{}, 1), Done: make(chan struct{})}
+	session.resumed = len(resumed) > 0 && resumed[0]
 	go session.run()
 	return session
 }
@@ -64,9 +67,9 @@ func (s *Session) send(f frame) error {
 }
 func (s *Session) run() {
 	defer close(s.Done)
-	defer s.connection.Close()
+	defer s.detach()
 	defer s.cancel()
-	stop := context.AfterFunc(s.ctx, func() { s.connection.Close() })
+	stop := context.AfterFunc(s.ctx, s.detach)
 	defer stop()
 	failures := make(chan error, 2)
 	go func() {
@@ -76,9 +79,13 @@ func (s *Session) run() {
 				return
 			case f := <-s.writes:
 				s.connection.SetWriteDeadline(time.Now().Add(30 * time.Second))
-				data, err := json.Marshal(f)
+				var encoded bytes.Buffer
+				encoder := json.NewEncoder(&encoded)
+				encoder.SetEscapeHTML(false)
+				err := encoder.Encode(f)
+				data := encoded.Bytes()
 				if err == nil {
-					data = append(data, '\n')
+
 					for len(data) > 0 && err == nil {
 						var n int
 						n, err = s.connection.Write(data)
@@ -99,52 +106,67 @@ func (s *Session) run() {
 	go func() {
 		scanner := bufio.NewScanner(s.connection)
 		scanner.Buffer(make([]byte, 4096), 32<<10)
-		negotiated := false
-		for scanner.Scan() {
-			var f frame
-			if err := json.Unmarshal(scanner.Bytes(), &f); err != nil || f.Version != 1 {
-				failures <- errors.New("incompatible chat protocol; update Routor on both endpoints")
-				return
+		readLine := func(handle func([]byte) error) error {
+			if durable, ok := s.connection.(interface {
+				ReadLine(int, func([]byte) error) error
+			}); ok {
+				return durable.ReadLine(16<<10, handle)
 			}
-			if !negotiated {
-				if f.Kind != "hello" {
-					failures <- errors.New("missing chat handshake")
-					return
-				}
-				negotiated = true
-				close(ready)
-				continue
+			if scanner.Scan() {
+				return handle(scanner.Bytes())
 			}
-			var err error
-			switch f.Kind {
-			case "message":
-				err = s.store.Receive(s.peer, f.ID, f.Text)
-				if err == nil {
-					err = s.send(frame{Version: 1, Kind: "ack", ID: f.ID})
-				}
-			case "ack":
-				if !history.ValidMessageID(f.ID) {
-					err = errors.New("invalid acknowledgement")
-				} else {
-					err = s.store.SetState(s.peer, f.ID, "delivered", "")
-				}
-			default:
-				err = errors.New("unknown chat frame")
+			if err := scanner.Err(); err != nil {
+				return err
 			}
+			return io.EOF
+		}
+		negotiated := s.resumed
+		if negotiated {
+			close(ready)
+		}
+		for {
+			err := readLine(func(line []byte) error {
+				var f frame
+				if err := json.Unmarshal(line, &f); err != nil || f.Version != 1 {
+					return errors.New("incompatible chat protocol; update Routor on both endpoints")
+				}
+				if f.Kind == "hello" {
+					if !negotiated {
+						negotiated = true
+						close(ready)
+					}
+					return nil
+				}
+				if !negotiated {
+					return errors.New("missing chat handshake")
+				}
+				switch f.Kind {
+				case "message":
+					if err := s.store.Receive(s.peer, f.ID, f.Text); err != nil {
+						return err
+					}
+					if err := s.send(frame{Version: 1, Kind: "ack", ID: f.ID}); err != nil {
+						return err
+					}
+				case "ack":
+					if !history.ValidMessageID(f.ID) {
+						return errors.New("invalid acknowledgement")
+					}
+					if err := s.store.SetState(s.peer, f.ID, "delivered", ""); err != nil {
+						return err
+					}
+					s.Retry()
+				default:
+					return errors.New("unknown chat frame")
+				}
+				s.changed()
+				return nil
+			})
 			if err != nil {
 				failures <- err
 				return
 			}
-			s.changed()
-			if f.Kind == "ack" {
-				s.Retry()
-			}
 		}
-		err := scanner.Err()
-		if err == nil {
-			err = io.EOF
-		}
-		failures <- err
 	}()
 	s.send(frame{Version: 1, Kind: "hello"})
 	handshake := time.NewTimer(15 * time.Second)
@@ -210,4 +232,12 @@ func (s *Session) run() {
 		}
 	}
 	s.changed()
+}
+
+func (s *Session) detach() {
+	if checkpoint, ok := s.connection.(interface{ Suspend() error }); ok {
+		_ = checkpoint.Suspend()
+		return
+	}
+	_ = s.connection.Close()
 }

@@ -28,7 +28,7 @@ type fakeRelaytorEvent struct {
 	Version int    `json:"version"`
 	Type    string `json:"type"`
 	Contact string `json:"contact,omitempty"`
-	Peer    string `json:"peer,omitempty"`
+	Peer    string `json:"peer_id,omitempty"`
 	Invite  string `json:"invite,omitempty"`
 	Text    string `json:"text,omitempty"`
 	Ready   bool   `json:"ready,omitempty"`
@@ -74,6 +74,7 @@ func TestContactAndInviteFile(t *testing.T) {
 				if request.Action == "status" {
 					event.Type = "status"
 					event.Contact = id
+					event.Peer = "test-bettor-peer"
 					event.Ready = true
 				} else {
 					event.Type = "invite"

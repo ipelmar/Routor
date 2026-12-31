@@ -116,3 +116,9 @@ Outgoing messages receive random 128-bit IDs and are synced before the composer 
 The sender retries one unconfirmed message at a time, every 20 seconds, and ends delivery after 90 seconds without acknowledgement. Failed messages stay saved and retry with the same ID on the next connection. Delivery updates never downgrade an already delivered record. File locks serialize journal updates across processes. File and directory sync precede success. The append-only journal folds state updates when read; compaction and size limits are not yet implemented.
 
 Tests cover bidirectional queue draining, reopening persistent stores, and reconnecting after a lost acknowledgement without duplicate delivery. Real two-terminal and Bettor route disruption tests remain necessary for release verification. Remaining features include background auto-reconnection, remote offline mailboxes, read receipts, attachments, groups and encrypted local history.
+
+### Resume an interrupted call
+
+Routor saves one active call per data directory. Press **Ctrl+S** in chat to suspend it. Open **Calls → Resume saved call** after reopening Routor, or run `routor resume` with the same socket and data settings. If both people restarted, both select Resume. Resume needs the original contact keys and a peer that still has its session state. Esc or `/quit` ends the call. Use **Discard saved call** or `routor discard-call` when you want to start a fresh call instead. Discarding a call keeps conversation history and queued messages.
+
+The private checkpoint contains the call invitation and buffered chat data. Update both endpoints for restart recovery.

@@ -81,3 +81,9 @@ routor queue bob "Send this when we next connect"
 routor conversations
 routor ring bob
 ```
+
+### Resume an interrupted call
+
+Routor saves one active call per data directory. Press **Ctrl+S** in chat to suspend it. Open **Calls → Resume saved call** after reopening Routor, or run `routor resume` with the same socket and data settings. If both people restarted, both select Resume. Resume needs the original contact keys and a peer that still has its session state. Esc or `/quit` ends the call. Use **Discard saved call** or `routor discard-call` when you want to start a fresh call instead. Discarding a call keeps conversation history and queued messages.
+
+The private checkpoint contains the call invitation and buffered chat data. Update both endpoints for restart recovery.

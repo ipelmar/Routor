@@ -95,6 +95,7 @@ type dashboardContactsMsg struct {
 }
 
 type dashboardSessionStartMsg struct {
+	resumed bool
 	session *relaytor.Session
 	err     error
 }
@@ -160,7 +161,7 @@ func runDashboard(ctx context.Context, socket, data string, input io.Reader, out
 	finalModel, err := program.Run()
 	if final, ok := finalModel.(dashboardModel); ok {
 		final.stopWatching()
-		final.closeChat()
+		final.suspendChat()
 	}
 	if err != nil {
 		fmt.Fprintln(diagnostics, "Routor UI stopped:", err)
@@ -190,7 +191,13 @@ func (model dashboardModel) startSession(ctx context.Context, action, value stri
 	return func() tea.Msg {
 		defer close(progress)
 		client := relaytor.NewClient(model.socket)
-		options := relaytor.SessionOptions{OnProgress: func(text string) {
+		path := chatCheckpoint(model.historyStore)
+		if action != "resume" {
+			if err := requireNewChat(path); err != nil {
+				return dashboardSessionStartMsg{err: err}
+			}
+		}
+		options := relaytor.SessionOptions{StatePath: path, OnProgress: func(text string) {
 			select {
 			case progress <- text:
 			case <-ctx.Done():
@@ -199,6 +206,8 @@ func (model dashboardModel) startSession(ctx context.Context, action, value stri
 		var session *relaytor.Session
 		var err error
 		switch action {
+		case "resume":
+			session, err = client.Resume(ctx, path, options)
 		case "ring":
 			var contactID relaytor.ContactID
 			contactID, err = relaytor.ParseContactID(value)
@@ -216,7 +225,7 @@ func (model dashboardModel) startSession(ctx context.Context, action, value stri
 		default:
 			err = fmt.Errorf("unknown Relaytor session action %q", action)
 		}
-		return dashboardSessionStartMsg{session: session, err: err}
+		return dashboardSessionStartMsg{session: session, err: err, resumed: action == "resume"}
 	}
 }
 
@@ -287,7 +296,7 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.reloadMessages()
 		if message.err != nil {
 			model.notice = "Disconnected; queued messages are saved. " + message.err.Error()
-			model.closeChat()
+			model.suspendChat()
 			model.page = pageHistory
 			return model, nil
 		}
@@ -346,7 +355,7 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		focusCommand := model.input.Focus()
 		model.reloadMessages()
-		model.delivery = messaging.Start(model.ctx, message.session, model.chatPeer, model.historyStore)
+		model.delivery = messaging.Start(model.ctx, message.session, model.chatPeer, model.historyStore, message.resumed)
 		model.page = pageChat
 		return model, tea.Batch(focusCommand, waitDelivery(model.delivery), sessionHealthTick(model.client))
 	case dashboardSessionHealthMsg:
@@ -456,7 +465,7 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 		if model.page == pageContacts && len(model.contacts) > 0 {
 			model.selected = (model.selected + len(model.contacts) - 1) % len(model.contacts)
 		} else if model.page == pageCalls {
-			model.callSelected = (model.callSelected + 1) % 2
+			model.callSelected = (model.callSelected + 3) % 4
 		} else {
 			model.menuSelected = (model.menuSelected + len(dashboardMenu) - 1) % len(dashboardMenu)
 		}
@@ -464,7 +473,7 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 		if model.page == pageContacts && len(model.contacts) > 0 {
 			model.selected = (model.selected + 1) % len(model.contacts)
 		} else if model.page == pageCalls {
-			model.callSelected = (model.callSelected + 1) % 2
+			model.callSelected = (model.callSelected + 1) % 4
 		} else {
 			model.menuSelected = (model.menuSelected + 1) % len(dashboardMenu)
 		}
@@ -497,6 +506,17 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 				model.notice = "Add a contact first with A."
 			}
 		} else if model.page == pageCalls {
+			if model.callSelected == 2 {
+				return model.beginSession("resume", "")
+			}
+			if model.callSelected == 3 {
+				if err := discardChat(chatCheckpoint(model.historyStore)); err != nil {
+					model.notice = err.Error()
+				} else {
+					model.notice = "Saved call discarded."
+				}
+				return model, nil
+			}
 			if model.callSelected == 0 {
 				model.page = pageWatch
 				model.watchStatus = "Starting encrypted inbox scan through Bettor…"
@@ -663,6 +683,11 @@ func (model dashboardModel) createInvite(contactID, path string) tea.Cmd {
 
 func (model dashboardModel) updateChat(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key.String() {
+	case "ctrl+s":
+		model.suspendChat()
+		model.page = pageCalls
+		model.notice = "Call suspended. Choose Resume saved call to reconnect."
+		return model, nil
 	case "ctrl+c", "esc":
 		model.closeChat()
 		model.page = pageHome
@@ -708,14 +733,24 @@ func appendBounded(lines []string, line string) []string {
 }
 
 func (model *dashboardModel) closeChat() {
+	if model.client != nil {
+		_ = model.client.Close()
+		_ = model.client.Suspend()
+		_ = discardChat(chatCheckpoint(model.historyStore))
+	}
+	model.suspendChat()
+}
+
+func (model *dashboardModel) suspendChat() {
 	if model.delivery != nil {
 		model.delivery.Close()
 		model.delivery = nil
 	}
 	if model.client != nil {
-		_ = model.client.Close()
+		_ = model.client.Suspend()
 		model.client = nil
 	}
+
 	if model.sessionCancel != nil {
 		model.sessionCancel()
 		model.sessionCancel = nil
@@ -795,7 +830,7 @@ func (model dashboardModel) View() string {
 	} else if model.page == pageForm {
 		footer = styleMuted.Render("Enter confirm   Esc cancel")
 	} else if model.page == pageChat {
-		footer = styleMuted.Render("Enter send   /quit leave chat   Esc close")
+		footer = styleMuted.Render("Enter send   Ctrl+S suspend   Esc end call")
 	}
 	parts := []string{header, statusCard, body}
 	if model.notice != "" {
@@ -851,6 +886,8 @@ func (model dashboardModel) viewCalls(width int) string {
 	options := []string{
 		"Scan for incoming calls",
 		"Join a call",
+		"Resume saved call",
+		"Discard saved call",
 	}
 	var lines []string
 	for index, option := range options {
