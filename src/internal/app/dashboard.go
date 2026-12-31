@@ -43,6 +43,8 @@ const (
 )
 
 type dashboardModel struct {
+	showRouteGraph       bool
+	estimatedRouteHops   int
 	delivery             *messaging.Session
 	conversationPeers    []string
 	conversationSelected int
@@ -147,18 +149,19 @@ var dashboardMenu = []string{
 	"Conversations",
 }
 
-func runDashboard(ctx context.Context, socket, data string, input io.Reader, output, diagnostics io.Writer) error {
+func runDashboard(ctx context.Context, socket, data string, routeHops int, input io.Reader, output, diagnostics io.Writer) error {
 	textField := textinput.New()
 	textField.Prompt = "  › "
 	textField.CharLimit = 1024
 	model := dashboardModel{
-		ctx:          ctx,
-		socket:       socket,
-		store:        contacts.Store{Directory: filepath.Join(data, "contacts")},
-		historyStore: history.NewStore(filepath.Join(data, "history")),
-		page:         pageHome,
-		input:        textField,
-		chatState:    "Not connected",
+		ctx:                ctx,
+		socket:             socket,
+		store:              contacts.Store{Directory: filepath.Join(data, "contacts")},
+		historyStore:       history.NewStore(filepath.Join(data, "history")),
+		page:               pageHome,
+		input:              textField,
+		chatState:          "Not connected",
+		estimatedRouteHops: routeHops,
 	}
 	program := tea.NewProgram(model, tea.WithContext(ctx), tea.WithAltScreen(), tea.WithInput(input), tea.WithOutput(output))
 	finalModel, err := program.Run()
@@ -691,6 +694,9 @@ func (model dashboardModel) createInvite(contactID, path string) tea.Cmd {
 
 func (model dashboardModel) updateChat(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key.String() {
+	case "ctrl+g":
+		model.showRouteGraph = !model.showRouteGraph
+		return model, nil
 	case "ctrl+s":
 		model.suspendChat()
 		model.page = pageCalls
@@ -839,7 +845,7 @@ func (model dashboardModel) View() string {
 	} else if model.page == pageForm {
 		footer = styleMuted.Render("Enter confirm   Esc cancel")
 	} else if model.page == pageChat {
-		footer = styleMuted.Render("Enter send   Ctrl+S suspend   Esc end call")
+		footer = styleMuted.Render("Enter send   Ctrl+G routes   Ctrl+S suspend   Esc end call")
 	}
 	parts := []string{header, statusCard, body}
 	if model.notice != "" {
@@ -957,8 +963,12 @@ func (model dashboardModel) viewChat(width int) string {
 		state = styleGood.Render(model.chatState)
 	}
 	lines := append([]string(nil), model.chatLines...)
-	if len(lines) > 12 {
-		lines = lines[len(lines)-12:]
+	lineLimit := 12
+	if model.showRouteGraph && model.height > 0 {
+		lineLimit = max(1, min(lineLimit, model.height-24))
+	}
+	if len(lines) > lineLimit {
+		lines = lines[len(lines)-lineLimit:]
 	}
 	if len(lines) == 0 {
 		lines = append(lines, styleMuted.Render("No messages yet. Say hello when your contact joins."))
@@ -970,5 +980,9 @@ func (model dashboardModel) viewChat(width int) string {
 			lines[index] = styleGood.Render("THEM") + "  " + strings.TrimPrefix(line, "THEM  ")
 		}
 	}
-	return styleCard.Width(width).Render(styleBrand.Render("LIVE CONVERSATION") + "   " + styleMuted.Render(peer) + "\n" + state + "\n\n" + strings.Join(lines, "\n") + "\n\n" + model.input.View())
+	graph := ""
+	if model.showRouteGraph {
+		graph = "\n\n" + model.viewRouteGraph()
+	}
+	return styleCard.Width(width).Render(styleBrand.Render("LIVE CONVERSATION") + "   " + styleMuted.Render(peer) + "\n" + state + graph + "\n\n" + strings.Join(lines, "\n") + "\n\n" + model.input.View())
 }

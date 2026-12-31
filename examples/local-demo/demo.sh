@@ -11,6 +11,8 @@ monerod=${BETTOR_DEMO_MONEROD:-}
 uid=$(id -u)
 gid=$(id -g)
 
+demo_hops=2
+
 names=(relay1 relay2 relay3 alice bob)
 ips=(172.30.91.11 172.30.91.12 172.30.91.13 172.30.91.21 172.30.91.22)
 
@@ -62,7 +64,7 @@ start_node() {
         -data /data
         -listen /ip4/0.0.0.0/tcp/4001
         -advertise "/ip4/$ip/tcp/4001"
-        -hops 2
+        -hops "$demo_hops"
         -monerod "$monerod"
     )
     if [[ -n $seed ]]; then
@@ -244,6 +246,7 @@ case "${1:-help}" in
             }
         fi
         exec "$routor_binary" \
+            -route-hops "$demo_hops" \
             -socket "$endpoint_data/control/circuits.sock" \
             -data "$(dirname -- "$endpoint_data")/routor-$endpoint"
         ;;

@@ -20,7 +20,7 @@ import (
 	"github.com/ipelmar/Routor/src/internal/messaging"
 )
 
-const usage = `Usage: routor [-socket PATH] [-data DIR] COMMAND
+const usage = `Usage: routor [-socket PATH] [-data DIR] [-route-hops N] COMMAND
 
   status                      Show Bettor readiness
   id                          Print your Relaytor contact ID
@@ -58,6 +58,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	flags.SetOutput(diagnostics)
 	socketPath := flags.String("socket", socket, "Bettor circuit Unix socket")
 	dataDirectory := flags.String("data", data, "Routor data directory")
+	routeHops := flags.Int("route-hops", defaultRouteHops, "estimated Bettor hops per side in the chat diagram")
 	flags.Usage = func() { fmt.Fprint(diagnostics, usage) }
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -65,9 +66,12 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		}
 		return err
 	}
+	if *routeHops < 2 || *routeHops > 8 {
+		return errors.New("route-hops must be between 2 and 8")
+	}
 	args = flags.Args()
 	if len(args) == 0 && terminalAttached(input, output) {
-		return runDashboard(ctx, *socketPath, *dataDirectory, input, output, diagnostics)
+		return runDashboard(ctx, *socketPath, *dataDirectory, *routeHops, input, output, diagnostics)
 	}
 	if len(args) == 0 || args[0] == "help" {
 		fmt.Fprint(output, usage)
