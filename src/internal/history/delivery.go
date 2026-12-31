@@ -33,6 +33,20 @@ func ValidText(text string) bool {
 
 // Serialize read-modify-append operations across independent processes.
 func (store Store) transaction(peer string, update func([]Message) (*Message, error)) error {
+	return store.withDeliveryLock(peer, func() error {
+		messages, err := store.List(peer)
+		if err != nil {
+			return err
+		}
+		record, err := update(messages)
+		if err != nil || record == nil {
+			return err
+		}
+		return store.appendRecord(peer, *record)
+	})
+}
+
+func (store Store) withDeliveryLock(peer string, update func() error) error {
 	if !contacts.ValidID(peer) {
 		return errors.New("invalid contact ID")
 	}
@@ -47,15 +61,7 @@ func (store Store) transaction(peer string, update func([]Message) (*Message, er
 	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
 		return err
 	}
-	messages, err := store.List(peer)
-	if err != nil {
-		return err
-	}
-	record, err := update(messages)
-	if err != nil || record == nil {
-		return err
-	}
-	return store.appendRecord(peer, *record)
+	return update()
 }
 func (store Store) Queue(peer, text string) (Message, error) {
 	if !ValidText(text) {
@@ -119,4 +125,25 @@ func (store Store) Conversations() ([]string, error) {
 		}
 	}
 	return peers, nil
+}
+
+// FailPending updates the outbox with one read and one durable append.
+func (store Store) FailPending(peer, reason string) error {
+	return store.withDeliveryLock(peer, func() error {
+		messages, err := store.List(peer)
+		if err != nil {
+			return err
+		}
+		var failed []Message
+		for _, message := range messages {
+			if message.Direction != "you" || message.ID == "" || message.State == "delivered" ||
+				(message.State == "failed" && message.Failure == reason) {
+				continue
+			}
+			message.State = "failed"
+			message.Failure = reason
+			failed = append(failed, message)
+		}
+		return store.appendRecords(peer, failed)
+	})
 }

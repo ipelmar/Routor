@@ -44,10 +44,21 @@ func (store Store) Append(contactID, direction, text string) error {
 }
 
 func (store Store) appendRecord(contactID string, message Message) error {
-	encoded, err := json.Marshal(message)
-	if err != nil {
-		return err
+	return store.appendRecords(contactID, []Message{message})
+}
+
+func (store Store) appendRecords(contactID string, messages []Message) error {
+	if len(messages) == 0 {
+		return nil
 	}
+	var buffer bytes.Buffer
+	encoder := json.NewEncoder(&buffer)
+	for _, message := range messages {
+		if err := encoder.Encode(message); err != nil {
+			return err
+		}
+	}
+	encoded := buffer.Bytes()
 	store.lock()
 	defer store.unlock()
 	if err := os.MkdirAll(store.Directory, 0700); err != nil {
@@ -70,7 +81,6 @@ func (store Store) appendRecord(contactID string, message Message) error {
 		_ = file.Close()
 		return err
 	}
-	encoded = append(encoded, '\n')
 	written, writeError := file.Write(encoded)
 	if writeError == nil && written != len(encoded) {
 		writeError = io.ErrShortWrite

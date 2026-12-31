@@ -44,7 +44,12 @@ func Start(parent context.Context, connection net.Conn, peer string, store histo
 	return session
 }
 func (s *Session) Error() error { s.mutex.Lock(); defer s.mutex.Unlock(); return s.err }
-func (s *Session) Close()       { s.cancel() }
+
+// Close waits until transport and journal activity has stopped.
+func (s *Session) Close() {
+	s.cancel()
+	<-s.Done
+}
 func (s *Session) Retry() {
 	select {
 	case s.wake <- struct{}{}:
@@ -67,21 +72,24 @@ func (s *Session) send(f frame) error {
 }
 func (s *Session) run() {
 	defer close(s.Done)
-	defer s.detach()
-	defer s.cancel()
-	stop := context.AfterFunc(s.ctx, s.detach)
-	defer stop()
+	var transportWorkers sync.WaitGroup
+	detached := make(chan struct{})
+	context.AfterFunc(s.ctx, func() {
+		defer close(detached)
+		s.detach()
+	})
 	failures := make(chan error, 2)
-	go func() {
+	transportWorkers.Go(func() {
+		var encoded bytes.Buffer
+		encoder := json.NewEncoder(&encoded)
+		encoder.SetEscapeHTML(false)
 		for {
 			select {
 			case <-s.ctx.Done():
 				return
 			case f := <-s.writes:
 				s.connection.SetWriteDeadline(time.Now().Add(30 * time.Second))
-				var encoded bytes.Buffer
-				encoder := json.NewEncoder(&encoded)
-				encoder.SetEscapeHTML(false)
+				encoded.Reset()
 				err := encoder.Encode(f)
 				data := encoded.Bytes()
 				if err == nil {
@@ -101,9 +109,9 @@ func (s *Session) run() {
 				}
 			}
 		}
-	}()
+	})
 	ready := make(chan struct{})
-	go func() {
+	transportWorkers.Go(func() {
 		scanner := bufio.NewScanner(s.connection)
 		scanner.Buffer(make([]byte, 4096), 32<<10)
 		readLine := func(handle func([]byte) error) error {
@@ -124,7 +132,7 @@ func (s *Session) run() {
 		if negotiated {
 			close(ready)
 		}
-		for {
+		for s.ctx.Err() == nil {
 			err := readLine(func(line []byte) error {
 				var f frame
 				if err := json.Unmarshal(line, &f); err != nil || f.Version != 1 {
@@ -167,7 +175,7 @@ func (s *Session) run() {
 				return
 			}
 		}
-	}()
+	})
 	s.send(frame{Version: 1, Kind: "hello"})
 	handshake := time.NewTimer(15 * time.Second)
 	defer handshake.Stop()
@@ -222,15 +230,21 @@ func (s *Session) run() {
 			}
 		}
 	}
+	s.cancel()
+	<-detached
+	transportWorkers.Wait()
+	if err != nil {
+		if saveErr := s.store.FailPending(s.peer, err.Error()); saveErr != nil {
+			if errors.Is(err, io.EOF) {
+				err = saveErr
+			} else {
+				err = errors.Join(err, saveErr)
+			}
+		}
+	}
 	s.mutex.Lock()
 	s.err = err
 	s.mutex.Unlock()
-	messages, _ := s.store.List(s.peer)
-	for _, message := range messages {
-		if message.Direction == "you" && message.ID != "" && message.State != "delivered" {
-			_ = s.store.SetState(s.peer, message.ID, "failed", err.Error())
-		}
-	}
 	s.changed()
 }
 
