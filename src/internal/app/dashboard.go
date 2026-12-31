@@ -87,6 +87,8 @@ type dashboardModel struct {
 	chatLines            []string
 	sendBusy             bool
 	historyOffset        int
+	historyBack          dashboardPage
+	composingOffline     bool
 }
 
 type dashboardStatusMsg struct {
@@ -251,6 +253,9 @@ func (model dashboardModel) beginSession(action, value string) (dashboardModel, 
 	sessionContext, cancel := context.WithCancel(model.ctx)
 	model.sessionCancel = cancel
 	model.page = pageChat
+	model.composingOffline = false
+	model.historyBack = pageCalls
+	model.historyOffset = 0
 	model.chatState = "Building Relaytor circuit"
 	model.chatPeer = ""
 	if action == "ring" {
@@ -308,6 +313,7 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		if message.err != nil {
 			model.notice = "Disconnected; queued messages are saved. " + message.err.Error()
 			model.suspendChat()
+			model.historyOffset = max(0, len(model.chatLines)-12)
 			model.page = pageHistory
 			return model, nil
 		}
@@ -352,19 +358,7 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.client = message.session
 		model.chatPeer = string(message.session.PeerID)
 		model.chatState = "Secure circuit connected"
-		model.chatLines = nil
-		previous, historyError := model.historyStore.List(model.chatPeer)
-		if historyError != nil {
-			model.notice = "Couldn't load conversation history: " + historyError.Error()
-		} else {
-			for _, entry := range previous {
-				prefix := "THEM  "
-				if entry.Direction == "you" {
-					prefix = "YOU   "
-				}
-				model.chatLines = appendBounded(model.chatLines, prefix+terminalText(entry.Text))
-			}
-		}
+
 		focusCommand := model.input.Focus()
 		model.reloadMessages()
 		if err := recordConnectedCall(model.historyStore, model.chatPeer, message.action); err != nil {
@@ -716,6 +710,12 @@ func (model dashboardModel) updateChat(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		model.notice = "Call suspended. Choose Resume saved call to reconnect."
 		return model, nil
 	case "ctrl+c", "esc":
+		if model.composingOffline {
+			model.composingOffline = false
+			model.input.Blur()
+			model.page = pageHistory
+			return model, nil
+		}
 		model.closeChat()
 		model.page = pageHome
 		model.notice = "Chat closed."
@@ -852,7 +852,7 @@ func (model dashboardModel) View() string {
 	if model.page == pageContacts {
 		footer = styleMuted.Render("A add contact   C create invite   H history   R call selected contact   Esc back")
 	} else if model.page == pageHistory {
-		footer = styleMuted.Render("↑/↓ scroll   M compose offline   R call/retry   Esc contacts")
+		footer = styleMuted.Render("↑/↓ scroll   M compose offline   R call/retry   Esc back")
 	} else if model.page == pageCalls {
 		footer = styleMuted.Render("↑/↓ choose   Enter continue   Esc back")
 	} else if model.page == pageRecentCalls {

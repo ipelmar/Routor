@@ -6,6 +6,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/ipelmar/Routor/src/internal/history"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -52,5 +53,30 @@ func TestOfflineComposeQueuesBeforeClearingDraft(t *testing.T) {
 	updated, _ = model.openConversations()
 	if len(updated.(dashboardModel).conversationPeers) != 1 {
 		t.Fatal("queued conversation missing")
+	}
+}
+
+func TestHistoryReturnsToConversationList(t *testing.T) {
+	model := dashboardModel{page: pageConversations, historyStore: history.NewStore(t.TempDir())}
+	updated, _ := model.openHistory(contactIDForTest)
+	updated, _ = updated.(dashboardModel).Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if updated.(dashboardModel).page != pageConversations {
+		t.Fatal("history returned to the wrong screen")
+	}
+}
+
+func TestHistoryRemainsSafeAfterMessagesShrink(t *testing.T) {
+	model := dashboardModel{page: pageHistory, historyOffset: 400, chatLines: []string{"only message"}}
+	if !strings.Contains(model.viewHistory(60), "only message") {
+		t.Fatal("remaining conversation missing")
+	}
+}
+
+func TestOfflineComposerClosesBackToSavedConversation(t *testing.T) {
+	model := dashboardModel{page: pageHistory, input: textinput.New(), chatPeer: contactIDForTest}
+	updated, _ := model.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune("m")})
+	updated, _ = updated.(dashboardModel).Update(tea.KeyMsg{Type: tea.KeyEsc})
+	if updated.(dashboardModel).page != pageHistory {
+		t.Fatal("closing the composer left the conversation")
 	}
 }

@@ -22,6 +22,7 @@ func (model dashboardModel) openHistory(peer string) (tea.Model, tea.Cmd) {
 		model.chatLines = append(model.chatLines, prefix+messageLabel(message))
 	}
 	model.historyOffset = max(0, len(model.chatLines)-12)
+	model.historyBack = model.page
 	model.page = pageHistory
 	model.notice = ""
 	return model, nil
@@ -30,7 +31,7 @@ func (model dashboardModel) openHistory(peer string) (tea.Model, tea.Cmd) {
 func (model dashboardModel) updateHistory(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	switch key.String() {
 	case "esc":
-		model.page = pageContacts
+		model.page = model.historyBack
 	case "q", "ctrl+c":
 		return model, tea.Quit
 	case "up":
@@ -38,6 +39,7 @@ func (model dashboardModel) updateHistory(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 	case "down":
 		model.historyOffset = min(max(0, len(model.chatLines)-12), model.historyOffset+1)
 	case "m":
+		model.composingOffline = true
 		model.page = pageChat
 		model.chatState = "Offline · messages queue until you call"
 		model.input.Reset()
@@ -51,7 +53,8 @@ func (model dashboardModel) updateHistory(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 func (model dashboardModel) viewHistory(width int) string {
 	lines := model.chatLines
 	if len(lines) > 0 {
-		lines = lines[model.historyOffset:min(len(lines), model.historyOffset+12)]
+		offset := min(max(0, model.historyOffset), max(0, len(lines)-12))
+		lines = lines[offset:min(len(lines), offset+12)]
 	}
 	if len(lines) == 0 {
 		lines = []string{"No saved messages with this contact yet."}

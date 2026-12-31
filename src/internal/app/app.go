@@ -81,8 +81,14 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 	conversationHistory := history.NewStore(filepath.Join(*dataDirectory, "history"))
 	switch args[0] {
 	case "discard-call":
+		if len(args) != 1 {
+			return errors.New("use: routor discard-call")
+		}
 		return discardChat(chatCheckpoint(conversationHistory))
 	case "resume":
+		if len(args) != 1 {
+			return errors.New("use: routor resume")
+		}
 		return chat(ctx, *socketPath, "resume", "", conversationHistory, input, output, diagnostics)
 
 	case "conversations":
