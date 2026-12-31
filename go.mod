@@ -6,7 +6,7 @@ require (
 	github.com/charmbracelet/bubbles v0.21.1
 	github.com/charmbracelet/bubbletea v1.3.10
 	github.com/charmbracelet/lipgloss v1.1.1
-	github.com/ipelmar/Relaytor v0.0.0-20261231064033-5b1a761d21f9
+	github.com/ipelmar/Relaytor v0.0.0-20261231064404-728df09cf650
 )
 
 require (

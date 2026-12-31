@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"syscall"
 
+	"github.com/ipelmar/Relaytor/src/relaytor"
 	"github.com/ipelmar/Routor/src/internal/history"
 )
 
@@ -24,6 +25,13 @@ func requireNewChat(path string) error {
 		return nil
 	} else if err != nil {
 		return err
+	}
+	removed, err := relaytor.RemoveClosedCheckpoint(path)
+	if err != nil {
+		return err
+	}
+	if removed {
+		return nil
 	}
 	return errors.New("a saved call exists; use Resume saved call or Discard saved call")
 }
