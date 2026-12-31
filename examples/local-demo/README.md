@@ -74,6 +74,8 @@ Use the **Overview** screen to copy each contact ID. In Alice's Routor, add Bob'
 
 If Routor is installed in a different checkout or you set `BETTOR_DEMO_STATE`, use the socket paths printed by the script. To inspect a container directly, run `./examples/local-demo/demo.sh shell alice`.
 
+To call someone again, open **Calls → Recent calls** and press **Enter** on their entry. Routor records connected calls locally, including callers outside your contacts.
+
 During a call, press **Ctrl+G** to toggle the route diagram. It displays live incoming and outgoing path counts. The demo uses two hops per side for the diagram, with a shared junction in each direction. Relay positions are estimates.
 
 ## Stop the environment

@@ -30,6 +30,7 @@ const (
 	pageChat
 	pageHistory
 	pageConversations
+	pageRecentCalls
 )
 
 type dashboardForm uint8
@@ -44,6 +45,8 @@ const (
 )
 
 type dashboardModel struct {
+	recentCalls          []history.Call
+	recentCallSelected   int
 	showRouteGraph       bool
 	estimatedRouteHops   int
 	delivery             *messaging.Session
@@ -97,6 +100,7 @@ type dashboardContactsMsg struct {
 }
 
 type dashboardSessionStartMsg struct {
+	action  string
 	attempt <-chan string
 	resumed bool
 	session *relaytor.Session
@@ -232,7 +236,7 @@ func (model dashboardModel) startSession(ctx context.Context, action, value stri
 		default:
 			err = fmt.Errorf("unknown Relaytor session action %q", action)
 		}
-		return dashboardSessionStartMsg{attempt: progress, session: session, err: err, resumed: action == "resume"}
+		return dashboardSessionStartMsg{attempt: progress, session: session, err: err, action: action, resumed: action == "resume"}
 	}
 }
 
@@ -363,6 +367,9 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		focusCommand := model.input.Focus()
 		model.reloadMessages()
+		if err := recordConnectedCall(model.historyStore, model.chatPeer, message.action); err != nil {
+			model.notice = "Couldn't save call history: " + err.Error()
+		}
 		model.delivery = messaging.Start(model.ctx, message.session, model.chatPeer, model.historyStore, message.resumed)
 		model.page = pageChat
 		return model, tea.Batch(focusCommand, waitDelivery(model.delivery), sessionHealthTick(model.client))
@@ -437,6 +444,9 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return model, nil
 	case tea.KeyMsg:
+		if model.page == pageRecentCalls {
+			return model.updateRecentCalls(message)
+		}
 		if model.page == pageConversations {
 			return model.updateConversations(message)
 		}
@@ -471,7 +481,7 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 		if model.page == pageContacts && len(model.contacts) > 0 {
 			model.selected = (model.selected + len(model.contacts) - 1) % len(model.contacts)
 		} else if model.page == pageCalls {
-			model.callSelected = (model.callSelected + 3) % 4
+			model.callSelected = (model.callSelected + len(callMenu) - 1) % len(callMenu)
 		} else {
 			model.menuSelected = (model.menuSelected + len(dashboardMenu) - 1) % len(dashboardMenu)
 		}
@@ -479,7 +489,7 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 		if model.page == pageContacts && len(model.contacts) > 0 {
 			model.selected = (model.selected + 1) % len(model.contacts)
 		} else if model.page == pageCalls {
-			model.callSelected = (model.callSelected + 1) % 4
+			model.callSelected = (model.callSelected + 1) % len(callMenu)
 		} else {
 			model.menuSelected = (model.menuSelected + 1) % len(dashboardMenu)
 		}
@@ -512,6 +522,9 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 				model.notice = "Add a contact first with A."
 			}
 		} else if model.page == pageCalls {
+			if model.callSelected == 4 {
+				return model.openRecentCalls()
+			}
 			if model.callSelected == 2 {
 				return model.beginSession("resume", "")
 			}
@@ -820,6 +833,8 @@ func (model dashboardModel) View() string {
 		body = model.viewContacts(contentWidth)
 	case pageCalls:
 		body = model.viewCalls(contentWidth)
+	case pageRecentCalls:
+		body = model.viewRecentCalls(contentWidth)
 	case pageWatch:
 		body = model.viewWatch(contentWidth)
 	case pageForm:
@@ -840,6 +855,8 @@ func (model dashboardModel) View() string {
 		footer = styleMuted.Render("↑/↓ scroll   M compose offline   R call/retry   Esc contacts")
 	} else if model.page == pageCalls {
 		footer = styleMuted.Render("↑/↓ choose   Enter continue   Esc back")
+	} else if model.page == pageRecentCalls {
+		footer = styleMuted.Render("↑/↓ choose   Enter or R call   Esc back")
 	} else if model.page == pageWatch {
 		footer = styleMuted.Render("Enter accept call   D dismiss   R scan now   Esc stop scanning")
 	} else if model.page == pageForm {
@@ -897,15 +914,17 @@ func (model dashboardModel) viewContacts(width int) string {
 	return styleCard.Width(width).Render(styleBrand.Render("CONTACTS") + "\n\n" + strings.Join(lines, "\n") + "\n\n" + styleMuted.Render("A  add contact     C  create invite     H  history     R  call selected contact"))
 }
 
+var callMenu = []string{
+	"Scan for incoming calls",
+	"Join a call",
+	"Resume saved call",
+	"Discard saved call",
+	"Recent calls",
+}
+
 func (model dashboardModel) viewCalls(width int) string {
-	options := []string{
-		"Scan for incoming calls",
-		"Join a call",
-		"Resume saved call",
-		"Discard saved call",
-	}
 	var lines []string
-	for index, option := range options {
+	for index, option := range callMenu {
 		line := "  " + option
 		if index == model.callSelected {
 			line = styleSelected.Width(32).Render("› " + option)

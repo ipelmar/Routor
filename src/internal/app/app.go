@@ -303,6 +303,9 @@ func chat(parent context.Context, socket, action, value string, conversationHist
 		return err
 	}
 	defer session.Suspend()
+	if err := recordConnectedCall(conversationHistory, string(session.PeerID), action); err != nil {
+		fmt.Fprintln(diagnostics, "Couldn't save call history:", err)
+	}
 	fmt.Fprintf(diagnostics, "Connected to %s. Type a message or /quit.\n", session.PeerID)
 	previous, historyError := conversationHistory.List(string(session.PeerID))
 	if historyError != nil {
