@@ -54,6 +54,8 @@ A conversation is live. Start the listener before joining and create a fresh inv
 
 DHT inbox calls use an encrypted record under the recipient's stable Relaytor contact ID. The record expires after two minutes and is fetched through a Relaytor circuit. The inbox supports one active call at a time; a newer ring replaces the previous pending request. Update and restart Bettor on both endpoints and DHT relay nodes. Older Bettor workers must be upgraded to the version 3 circuit API.
 
+Routor records a local hash when you accept or dismiss an invitation. Later inbox scans hide that invitation even if the record is still in the DHT. Joining the same invite file again is also blocked. To continue an interrupted call, resume its saved checkpoint. For a new call, ask the caller to ring again.
+
 - Bettor defaults to `$XDG_DATA_HOME/bettor/control/circuits.sock`, or `~/.local/share/bettor/control/circuits.sock` without an absolute XDG data directory.
 - Set `BETTOR_DATA` to the directory supplied to Bettor's `-data` flag, or use `routor -socket /path/to/circuits.sock …`.
 - Routor stores contacts under `$XDG_DATA_HOME/routor/contacts` and chat history under `$XDG_DATA_HOME/routor/history`, or below `~/.local/share/routor` by default. Pass `-data DIR` to choose a different Routor data directory. It is separate from Bettor's data.

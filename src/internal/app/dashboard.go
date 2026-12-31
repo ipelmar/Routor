@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"path/filepath"
@@ -65,7 +66,6 @@ type dashboardModel struct {
 	watchBusy            bool
 	watchInvite          string
 	watchPeer            string
-	ignoredInvite        string
 	watchContext         context.Context
 	cancelWatch          context.CancelFunc
 	sessionCancel        context.CancelFunc
@@ -227,7 +227,7 @@ func (model dashboardModel) startSession(ctx context.Context, action, value stri
 			if err == nil && action == "listen" {
 				session, err = client.Listen(ctx, invite, options)
 			} else if err == nil {
-				session, err = client.Accept(ctx, invite, options)
+				session, err = acceptInvitation(ctx, client, model.historyStore, invite, options)
 			}
 		default:
 			err = fmt.Errorf("unknown Relaytor session action %q", action)
@@ -286,7 +286,7 @@ func (model dashboardModel) scanIncomingCall() tea.Cmd {
 		ctx = model.ctx
 	}
 	return func() tea.Msg {
-		call, found, err := relaytor.NewClient(socket).Incoming(ctx)
+		call, found, err := lookupIncomingCall(ctx, relaytor.NewClient(socket), model.historyStore)
 		return dashboardIncomingMsg{watch: ctx, call: call, found: found, err: err}
 	}
 }
@@ -422,12 +422,10 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 				model.watchStatus = "Bettor returned an invalid incoming call."
 				return model, tea.Tick(5*time.Second, func(time.Time) tea.Msg { return dashboardScanTickMsg{watch: model.watchContext} })
 			}
-			if string(message.call.Invite) != model.ignoredInvite {
-				model.watchInvite = string(message.call.Invite)
-				model.watchPeer = string(message.call.Caller)
-				model.watchStatus = "Incoming call found"
-				return model, nil
-			}
+			model.watchInvite = string(message.call.Invite)
+			model.watchPeer = string(message.call.Caller)
+			model.watchStatus = "Incoming call found"
+			return model, nil
 		} else {
 			model.watchStatus = "No incoming calls yet. Checking the DHT again shortly…"
 		}
@@ -531,7 +529,6 @@ func (model dashboardModel) updateNavigation(key tea.KeyMsg) (tea.Model, tea.Cmd
 				model.watchBusy = true
 				model.watchInvite = ""
 				model.watchPeer = ""
-				model.ignoredInvite = ""
 				model.watchContext, model.cancelWatch = context.WithCancel(model.ctx)
 				return model, model.scanIncomingCall()
 			} else {
@@ -658,7 +655,10 @@ func (model dashboardModel) updateWatch(key tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	case "d", "n":
 		if model.watchInvite != "" {
-			model.ignoredInvite = model.watchInvite
+			if err := claimInvitation(model.historyStore, relaytor.Invite(model.watchInvite)); err != nil && !errors.Is(err, errInvitationHandled) {
+				model.notice = "Could not dismiss invitation: " + err.Error()
+				return model, nil
+			}
 			model.watchInvite = ""
 			model.watchPeer = ""
 			model.watchStatus = "Call dismissed. Continuing to scan the DHT…"

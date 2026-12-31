@@ -180,7 +180,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 		}
 		lookupContext, cancel := context.WithTimeout(ctx, 30*time.Second)
 		defer cancel()
-		call, found, err := relaytor.NewClient(*socketPath).Incoming(lookupContext)
+		call, found, err := lookupIncomingCall(lookupContext, relaytor.NewClient(*socketPath), conversationHistory)
 		if err != nil {
 			return err
 		}
@@ -188,10 +188,7 @@ func Run(ctx context.Context, args []string, input io.Reader, output, diagnostic
 			fmt.Fprintf(output, "Incoming call from %s\nInvite: %s\n", call.Caller, call.Invite)
 			return nil
 		}
-		if !found {
-			fmt.Fprintln(output, "No incoming calls.")
-			return nil
-		}
+		fmt.Fprintln(output, "No incoming calls.")
 		return nil
 	case "listen", "join":
 		if len(args) != 2 {
@@ -294,7 +291,7 @@ func chat(parent context.Context, socket, action, value string, conversationHist
 		if err == nil && action == "listen" {
 			session, err = client.Listen(ctx, invite, options)
 		} else if err == nil {
-			session, err = client.Accept(ctx, invite, options)
+			session, err = acceptInvitation(ctx, client, conversationHistory, invite, options)
 		}
 	default:
 		err = fmt.Errorf("unknown Relaytor session action %q", action)
