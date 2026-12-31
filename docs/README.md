@@ -50,7 +50,7 @@ The full-screen interface starts only when standard input and output are termina
 | `routor listen FILE` | Ask Relaytor to publish prepared receive routes and wait for the intended contact. |
 | `routor join FILE` | Ask Relaytor to look up receive routes and join it. Only the invite recipient can authenticate as the joining contact. |
 
-A conversation is live. Start the listener before joining and create a fresh invite for each call. The joiner can wait for an offer for up to three minutes, and the offer lasts about two minutes once published.
+A conversation is live. Start the listener before joining and create a fresh invite for each call. The joiner can wait for route setup for up to 60 seconds, and the offer lasts about two minutes once published.
 
 DHT inbox calls use an encrypted record under the recipient's stable Relaytor contact ID. The record expires after two minutes and is fetched through a Relaytor circuit. The inbox supports one active call at a time; a newer ring replaces the previous pending request. Update and restart Bettor on both endpoints and DHT relay nodes. Older Bettor workers must be upgraded to the version 3 circuit API.
 
@@ -63,7 +63,7 @@ DHT inbox calls use an encrypted record under the recipient's stable Relaytor co
 
 The Go import is `github.com/ipelmar/Relaytor/src/relaytor`. Routor calls `Status`, `CreateInvite`, `Incoming`, `Call`, `Listen`, and `Accept`. Successful calls return a `Session` implementing `net.Conn`.
 
-Relaytor prepares three paths per direction before returning a session. Each sending path traverses an outgoing Bettor circuit and the peer's prepared receive chain. The chat interface reports when standby paths are ready, being restored, or when the connection is recovering. Routor keeps the same session handle while Relaytor replaces broken routes and retransmits unacknowledged data without duplicate delivery.
+Routor opens the chat when one authenticated path in each direction is ready. Relaytor builds up to three paths per direction in the background. Route setup times out after 60 seconds and reports the route counts. Each sending path traverses an outgoing Bettor circuit and the peer's prepared receive chain. The chat interface reports when standby paths are ready, being restored, or when the connection is recovering. Routor keeps the same session handle while Relaytor replaces broken routes and retransmits unacknowledged data without duplicate delivery.
 
 Update and restart Bettor before using this release: it requires the **version 3 primitive API**, not the old contact-level socket protocol. Existing contact IDs are preserved by using the previous `relaytor.seed` file. Relaytor reads the seed directly; Bettor no longer loads it. The chat process therefore needs read access to the data directory, normally provided by running both under the same user. Custom integrations can set `Client.IdentityPath`.
 

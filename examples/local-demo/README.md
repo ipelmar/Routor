@@ -9,7 +9,7 @@ The demo image is built with Bettor's `localdemo` tag. It lowers ticket work dif
 - Docker Engine with permission to run containers and create a bridge network
 - Go 1.25.7 or newer on the host for Routor
 - Internet access from containers to obtain Monero headers, Go modules, and the pinned RandomX source on the first image build
-- An installed Routor binary on the host
+- A Routor binary built with `./scripts/build.sh` or installed on the host
 
 Set `BETTOR_DEMO_MONEROD` to use one trusted Monero RPC URL instead of automatic public node discovery. The URL must be reachable from the containers.
 
@@ -53,6 +53,8 @@ The assigned addresses are stable for this demo network:
 | `relay3` | `172.30.91.13` | Relay |
 | `alice` | `172.30.91.21` | Chat endpoint |
 | `bob` | `172.30.91.22` | Chat endpoint |
+
+For an empty demo, run `./examples/local-demo/demo.sh fresh`. It restarts the Docker network with new identities and chat data in a separate directory. The launcher finds the data mounted by the current containers, so the same `ui alice` and `ui bob` commands work after a reset.
 
 ## Make a call
 

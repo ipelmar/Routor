@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"syscall"
+	"time"
 
 	"github.com/ipelmar/Relaytor/src/relaytor"
 	"github.com/ipelmar/Routor/src/internal/history"
@@ -55,4 +56,13 @@ func discardChat(path string) error {
 		return err
 	}
 	return nil
+}
+
+func chatSessionOptions(path string, onProgress func(string)) relaytor.SessionOptions {
+	return relaytor.SessionOptions{
+		StatePath:                path,
+		OnProgress:               onProgress,
+		MinimumPathsPerDirection: 1,
+		Recovery:                 relaytor.RecoveryOptions{SetupTimeout: 60 * time.Second},
+	}
 }

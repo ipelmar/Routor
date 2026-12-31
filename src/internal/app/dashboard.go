@@ -200,12 +200,13 @@ func (model dashboardModel) startSession(ctx context.Context, action, value stri
 				return dashboardSessionStartMsg{attempt: progress, err: err}
 			}
 		}
-		options := relaytor.SessionOptions{StatePath: path, OnProgress: func(text string) {
+		options := chatSessionOptions(path, func(text string) {
 			select {
 			case progress <- text:
 			case <-ctx.Done():
+			default:
 			}
-		}}
+		})
 		var session *relaytor.Session
 		var err error
 		switch action {
@@ -396,7 +397,7 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.chatLines = appendBounded(model.chatLines, "THEM  "+text)
 		return model, model.readSession()
 	case dashboardSessionProgressMsg:
-		if model.page == pageChat && message.attempt == model.sessionProgress && message.open {
+		if model.page == pageChat && model.client == nil && message.attempt == model.sessionProgress && message.open {
 			model.chatState = terminalText(message.text)
 			return model, waitForSessionProgress(model.sessionProgress)
 		}

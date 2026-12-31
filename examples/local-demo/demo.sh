@@ -19,6 +19,7 @@ usage() {
 Usage: ./examples/local-demo/demo.sh COMMAND [NODE]
 
   up           Build and start a five-node isolated Docker network
+  fresh        Restart with new identities and empty chat data
   status       Show node state
   ips          Show each node's Docker IP and Bettor peer ID
   logs [NODE]  Follow logs for all nodes or one node
@@ -154,10 +155,10 @@ up() {
     cat <<EOF
 
 Open Alice's Routor:
-  routor -socket "$state/alice/control/circuits.sock" -data "$state/routor-alice"
+  ./examples/local-demo/demo.sh ui alice
 
 Open Bob's Routor in another terminal:
-  routor -socket "$state/bob/control/circuits.sock" -data "$state/routor-bob"
+  ./examples/local-demo/demo.sh ui bob
 
 Share the IDs shown in each Overview. Add the other ID under Contacts, press R
 on the caller's contact, then choose Calls → Scan for incoming calls on Bob.
@@ -202,6 +203,12 @@ down() {
 require_docker
 case "${1:-help}" in
     up) up ;;
+    fresh)
+        down
+        state=$(mktemp -d "$demo_dir/state-fresh.XXXXXXXX")
+        printf 'Fresh demo data: %s\n' "$state"
+        up
+        ;;
     status) status ;;
     ips) ips ;;
     logs)
@@ -219,17 +226,26 @@ case "${1:-help}" in
             alice|bob) endpoint=$2 ;;
             *) echo "Choose 'alice' or 'bob': $0 ui alice" >&2; exit 2 ;;
         esac
-        command -v routor >/dev/null || {
-            echo 'Routor is not installed or is missing from PATH.' >&2
-            exit 1
-        }
-        [[ $(docker inspect -f '{{.State.Running}}' "$(container_name "$endpoint")" 2>/dev/null || true) == true ]] || {
+        container=$(container_name "$endpoint")
+        [[ $(docker inspect -f '{{.State.Running}}' "$container" 2>/dev/null || true) == true ]] || {
             echo "The $endpoint node is not running. Start the demo with '$0 up'." >&2
             exit 1
         }
-        exec routor \
-            -socket "$state/$endpoint/control/circuits.sock" \
-            -data "$state/routor-$endpoint"
+        endpoint_data=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Source}}{{end}}{{end}}' "$container")
+        if [[ -z $endpoint_data ]]; then
+            echo "The $endpoint node has no demo data mount." >&2
+            exit 1
+        fi
+        routor_binary="$root/bin/routor"
+        if [[ ! -x $routor_binary ]]; then
+            routor_binary=$(command -v routor) || {
+                echo "Run ./scripts/build.sh to build Routor." >&2
+                exit 1
+            }
+        fi
+        exec "$routor_binary" \
+            -socket "$endpoint_data/control/circuits.sock" \
+            -data "$(dirname -- "$endpoint_data")/routor-$endpoint"
         ;;
     shell)
         [[ -n ${2:-} ]] || { echo "Use: $0 shell NODE" >&2; exit 2; }

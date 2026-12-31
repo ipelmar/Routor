@@ -270,9 +270,9 @@ func chat(parent context.Context, socket, action, value string, conversationHist
 			return err
 		}
 	}
-	options := relaytor.SessionOptions{StatePath: path, OnProgress: func(text string) {
+	options := chatSessionOptions(path, func(text string) {
 		fmt.Fprintln(diagnostics, terminalText(text))
-	}}
+	})
 	var session *relaytor.Session
 	var err error
 	switch action {
