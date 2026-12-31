@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"github.com/ipelmar/Relaytor/src/relaytor"
+	"github.com/ipelmar/Routor/src/internal/history"
 	"net"
 	"os"
 	"path/filepath"
@@ -123,5 +124,21 @@ func TestContactAndInviteFile(t *testing.T) {
 	}
 	if err := writePrivateFile(file, got); err == nil {
 		t.Fatal("overwrote existing invite")
+	}
+}
+
+func TestChatDisplayKeepsMessagesArrivingAfterHistoryWasPrinted(t *testing.T) {
+	var display bytes.Buffer
+	pending := history.Message{ID: "first", Direction: "you", State: "pending", Text: "sent"}
+	refresh := newChatDisplay([]history.Message{pending}, &display)
+	pending.State = "delivered"
+	incoming := history.Message{ID: "second", Direction: "them", State: "received", Text: "early reply"}
+	for range 2 {
+		if err := refresh([]history.Message{pending, incoming}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got := display.String(); got != "you> sent [delivered]\nthem> early reply [received]\n" {
+		t.Fatalf("displayed %q", got)
 	}
 }

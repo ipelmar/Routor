@@ -315,10 +315,10 @@ func chat(parent context.Context, socket, action, value string, conversationHist
 			fmt.Fprintf(output, "%s%s\n", prefix, terminalText(message.Text))
 		}
 	}
-	return exchangeMessages(ctx, cancel, session, conversationHistory, input, output, diagnostics, action == "resume")
+	return exchangeMessages(ctx, cancel, session, conversationHistory, input, output, previous, action == "resume")
 }
 
-func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, conversationHistory history.Store, input io.Reader, output, diagnostics io.Writer, resumed bool) error {
+func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *relaytor.Session, conversationHistory history.Store, input io.Reader, output io.Writer, previous []history.Message, resumed bool) error {
 	delivery := messaging.Start(ctx, session, string(session.PeerID), conversationHistory, resumed)
 	defer delivery.Close()
 	inputErrors := make(chan error, 1)
@@ -345,32 +345,47 @@ func exchangeMessages(ctx context.Context, cancel context.CancelFunc, session *r
 		}
 		inputErrors <- scanner.Err()
 	}()
-	seen := map[string]string{}
-	previous, _ := conversationHistory.List(string(session.PeerID))
-	for _, message := range previous {
-		seen[message.Direction+":"+message.ID] = message.State
+	display := newChatDisplay(previous, output)
+	refresh := func() error {
+		messages, err := conversationHistory.List(string(session.PeerID))
+		if err != nil {
+			return err
+		}
+		return display(messages)
 	}
 	for {
 		select {
 		case err := <-inputErrors:
-			return err
+			return errors.Join(err, refresh())
 		case <-ctx.Done():
-			return nil
+			return refresh()
 		case <-delivery.Done:
-			return delivery.Error()
+			return errors.Join(delivery.Error(), refresh())
 		case <-delivery.Changes:
-			messages, err := conversationHistory.List(string(session.PeerID))
-			if err != nil {
+			if err := refresh(); err != nil {
 				return err
 			}
-			for _, message := range messages {
-				key := message.Direction + ":" + message.ID
-				state, exists := seen[key]
-				if message.ID != "" && (!exists || state != message.State) {
-					fmt.Fprintf(output, "%s> %s [%s]\n", message.Direction, terminalText(message.Text), message.State)
-					seen[key] = message.State
-				}
-			}
 		}
+	}
+}
+
+func newChatDisplay(previous []history.Message, output io.Writer) func([]history.Message) error {
+	seen := make(map[string]string, len(previous))
+	for _, message := range previous {
+		seen[message.Direction+":"+message.ID] = message.State
+	}
+	return func(messages []history.Message) error {
+		for _, message := range messages {
+			key := message.Direction + ":" + message.ID
+			state, exists := seen[key]
+			if message.ID == "" || (exists && state == message.State) {
+				continue
+			}
+			if _, err := fmt.Fprintf(output, "%s> %s [%s]\n", message.Direction, terminalText(message.Text), message.State); err != nil {
+				return err
+			}
+			seen[key] = message.State
+		}
+		return nil
 	}
 }
