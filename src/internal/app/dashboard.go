@@ -95,6 +95,7 @@ type dashboardContactsMsg struct {
 }
 
 type dashboardSessionStartMsg struct {
+	attempt <-chan string
 	resumed bool
 	session *relaytor.Session
 	err     error
@@ -107,8 +108,9 @@ type dashboardSessionEventMsg struct {
 }
 
 type dashboardSessionProgressMsg struct {
-	text string
-	open bool
+	attempt <-chan string
+	text    string
+	open    bool
 }
 
 type dashboardNoticeMsg string
@@ -187,14 +189,14 @@ func (model dashboardModel) loadContacts() tea.Cmd {
 	}
 }
 
-func (model dashboardModel) startSession(ctx context.Context, action, value string, progress chan<- string) tea.Cmd {
+func (model dashboardModel) startSession(ctx context.Context, action, value string, progress chan string) tea.Cmd {
 	return func() tea.Msg {
 		defer close(progress)
 		client := relaytor.NewClient(model.socket)
 		path := chatCheckpoint(model.historyStore)
 		if action != "resume" {
 			if err := requireNewChat(path); err != nil {
-				return dashboardSessionStartMsg{err: err}
+				return dashboardSessionStartMsg{attempt: progress, err: err}
 			}
 		}
 		options := relaytor.SessionOptions{StatePath: path, OnProgress: func(text string) {
@@ -225,14 +227,14 @@ func (model dashboardModel) startSession(ctx context.Context, action, value stri
 		default:
 			err = fmt.Errorf("unknown Relaytor session action %q", action)
 		}
-		return dashboardSessionStartMsg{session: session, err: err, resumed: action == "resume"}
+		return dashboardSessionStartMsg{attempt: progress, session: session, err: err, resumed: action == "resume"}
 	}
 }
 
 func waitForSessionProgress(progress <-chan string) tea.Cmd {
 	return func() tea.Msg {
 		text, open := <-progress
-		return dashboardSessionProgressMsg{text: text, open: open}
+		return dashboardSessionProgressMsg{attempt: progress, text: text, open: open}
 	}
 }
 
@@ -322,9 +324,9 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return model, nil
 	case dashboardSessionStartMsg:
-		if model.page != pageChat {
+		if model.page != pageChat || message.attempt != model.sessionProgress {
 			if message.session != nil {
-				message.session.Close()
+				message.session.Suspend()
 			}
 			return model, nil
 		}
@@ -392,7 +394,7 @@ func (model dashboardModel) Update(message tea.Msg) (tea.Model, tea.Cmd) {
 		model.chatLines = appendBounded(model.chatLines, "THEM  "+text)
 		return model, model.readSession()
 	case dashboardSessionProgressMsg:
-		if model.page == pageChat && message.open {
+		if model.page == pageChat && message.attempt == model.sessionProgress && message.open {
 			model.chatState = terminalText(message.text)
 			return model, waitForSessionProgress(model.sessionProgress)
 		}
@@ -742,6 +744,7 @@ func (model *dashboardModel) closeChat() {
 }
 
 func (model *dashboardModel) suspendChat() {
+	model.sessionProgress = nil
 	if model.delivery != nil {
 		model.delivery.Close()
 		model.delivery = nil

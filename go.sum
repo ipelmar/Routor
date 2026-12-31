@@ -28,6 +28,8 @@ github.com/ipelmar/Relaytor v0.0.0-20261225181340-fbb894b0cffc h1:4/+zmGbY5GODbB
 github.com/ipelmar/Relaytor v0.0.0-20261225181340-fbb894b0cffc/go.mod h1:C84ArOCsgAA9ZWYClUWBnvrXo/b+F46IqBtFNBZXss8=
 github.com/ipelmar/Relaytor v0.0.0-20261231062756-f675b9bb1af6 h1:Y2fVazWc91azWjU1qNk1sL5gdvjlhYTQYu43haPoRhM=
 github.com/ipelmar/Relaytor v0.0.0-20261231062756-f675b9bb1af6/go.mod h1:C84ArOCsgAA9ZWYClUWBnvrXo/b+F46IqBtFNBZXss8=
+github.com/ipelmar/Relaytor v0.0.0-20261231063640-fc37399b036a h1:+Mdzx/QxXM3NqzsaQS0D/7mckFVi4/Ycbr7Br0PEuzQ=
+github.com/ipelmar/Relaytor v0.0.0-20261231063640-fc37399b036a/go.mod h1:C84ArOCsgAA9ZWYClUWBnvrXo/b+F46IqBtFNBZXss8=
 github.com/lucasb-eyer/go-colorful v1.3.0 h1:2/yBRLdWBZKrf7gB40FoiKfAWYQ0lqNcbuQwVHXptag=
 github.com/lucasb-eyer/go-colorful v1.3.0/go.mod h1:R4dSotOR9KMtayYi1e77YzuveK+i7ruzyGqttikkLy0=
 github.com/mattn/go-isatty v0.0.20 h1:xfD0iDuEKnDkl03q4limB+vH+GxLEtL/jb4xVJSWWEY=

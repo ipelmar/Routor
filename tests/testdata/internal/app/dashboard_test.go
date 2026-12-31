@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/bubbles/textinput"
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 func TestDashboardRejectsInvalidSessionInputs(t *testing.T) {
@@ -27,5 +28,23 @@ func TestDashboardIgnoresReadErrorAfterClosingChat(t *testing.T) {
 	model = updated.(dashboardModel)
 	if model.notice != "Chat closed." || model.page != pageHome {
 		t.Fatalf("late read error changed the closed chat state: page=%d notice=%q", model.page, model.notice)
+	}
+}
+
+func TestDashboardIgnoresPreviousCallSetupResults(t *testing.T) {
+	oldProgress := make(chan string)
+	activeProgress := make(chan string)
+	contextToCancel, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	model := dashboardModel{page: pageChat, sessionProgress: activeProgress, sessionCancel: cancel, chatState: "Connecting to new contact"}
+	for _, message := range []tea.Msg{
+		dashboardSessionProgressMsg{attempt: oldProgress, open: true, text: "old progress"},
+		dashboardSessionStartMsg{attempt: oldProgress, err: context.Canceled},
+	} {
+		updated, command := model.Update(message)
+		model = updated.(dashboardModel)
+		if command != nil || model.page != pageChat || model.chatState != "Connecting to new contact" || contextToCancel.Err() != nil {
+			t.Fatal("an earlier call changed the current call")
+		}
 	}
 }
